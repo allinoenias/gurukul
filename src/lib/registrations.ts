@@ -110,7 +110,7 @@ export async function fetchAdminRegistrations(): Promise<AdminRegistrationRecord
     const q = query(
       collection(db, path),
       where('applyingClass', '==', APPLYING_CLASS),
-      limit(250),
+      limit(2000),
     );
     const snapshot = await getDocs(q);
 
