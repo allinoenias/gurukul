@@ -4,6 +4,7 @@ import {
   AlertCircle,
   ArrowLeft,
   Check,
+  CheckSquare,
   Copy,
   Download,
   Eye,
@@ -14,7 +15,9 @@ import {
   LogOut,
   RefreshCw,
   Search,
+  Trash2,
   UserRound,
+  X,
 } from 'lucide-react';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { downloadAdmitCardPdf } from '../lib/admitCardPdf';
@@ -22,6 +25,8 @@ import { auth } from '../lib/firebase';
 import {
   AdminRegistrationRecord,
   checkIsAuthorizedAdmin,
+  deleteAdminRegistration,
+  deleteMultipleAdminRegistrations,
   fetchAdminRegistrations,
 } from '../lib/registrations';
 import {
@@ -104,6 +109,14 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
   const [listError, setListError] = useState<string | null>(null);
   const [modeFilter, setModeFilter] = useState<'All' | 'Offline' | 'Online'>('All');
   const [searchQuery, setSearchQuery] = useState('');
+
+  // Multi-select & delete state
+  const [multiSelectMode, setMultiSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [pendingDeleteRecords, setPendingDeleteRecords] = useState<AdminRegistrationRecord[] | null>(
+    null,
+  );
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
@@ -274,6 +287,94 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
       photoDataUrl: item.photoDataUrl,
       submittedAtDisplay: item.createdAtDisplay,
     });
+  };
+
+  const toggleMultiSelectMode = () => {
+    setMultiSelectMode((prev) => {
+      if (prev) {
+        setSelectedIds(new Set());
+      }
+      return !prev;
+    });
+  };
+
+  const toggleRowSelection = (docId: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(docId)) {
+        next.delete(docId);
+      } else {
+        next.add(docId);
+      }
+      return next;
+    });
+  };
+
+  const allFilteredSelected =
+    filteredRegistrations.length > 0 &&
+    filteredRegistrations.every((item) => selectedIds.has(item.docId));
+
+  const toggleSelectAllFiltered = () => {
+    if (allFilteredSelected) {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const item of filteredRegistrations) {
+          next.delete(item.docId);
+        }
+        return next;
+      });
+    } else {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const item of filteredRegistrations) {
+          next.add(item.docId);
+        }
+        return next;
+      });
+    }
+  };
+
+  const handleRequestBulkDelete = () => {
+    const targets = registrations.filter((item) => selectedIds.has(item.docId));
+    if (targets.length === 0) return;
+    setPendingDeleteRecords(targets);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!pendingDeleteRecords || pendingDeleteRecords.length === 0) return;
+    setDeleting(true);
+    setListError(null);
+    const idsToDelete = pendingDeleteRecords.map((r) => r.docId);
+    try {
+      if (idsToDelete.length === 1) {
+        await deleteAdminRegistration(idsToDelete[0]);
+      } else {
+        await deleteMultipleAdminRegistrations(idsToDelete);
+      }
+      const deletedSet = new Set(idsToDelete);
+      setRegistrations((prev) => prev.filter((item) => !deletedSet.has(item.docId)));
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const id of idsToDelete) {
+          next.delete(id);
+        }
+        return next;
+      });
+      if (idsToDelete.length > 1) {
+        setMultiSelectMode(false);
+      }
+      setPendingDeleteRecords(null);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('Missing or insufficient permissions') || msg.includes('permission-denied')) {
+        setListError('Delete permission denied. Please verify your admin authorization.');
+      } else {
+        setListError('Could not delete registration(s). Please try again.');
+      }
+      setPendingDeleteRecords(null);
+    } finally {
+      setDeleting(false);
+    }
   };
 
   // Loading auth state
@@ -580,7 +681,20 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={toggleMultiSelectMode}
+            disabled={registrations.length === 0}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed ${
+              multiSelectMode
+                ? 'bg-[#102340] text-white border-[#102340]'
+                : 'text-[#102340] bg-[#F8F6F1] border-[#D5CFC2] hover:bg-[#EFECE4]'
+            }`}
+          >
+            <CheckSquare className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{multiSelectMode ? 'Done Selecting' : 'Select Multiple'}</span>
+          </button>
           <button
             type="button"
             onClick={() => void loadAuthorizedData(user.uid)}
@@ -604,6 +718,56 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
           </button>
         </div>
       </div>
+
+      {/* Multi-Select Bulk Action Bar */}
+      {multiSelectMode && (
+        <div className="px-6 py-3 bg-[#F8F6F1] border-b border-[#E2DDD2] flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm text-[#102340]">
+            <span className="font-semibold tabular-nums-strict">
+              {selectedIds.size} selected
+            </span>
+            <button
+              type="button"
+              onClick={toggleSelectAllFiltered}
+              disabled={filteredRegistrations.length === 0}
+              className="text-xs font-medium text-[#102340] underline underline-offset-2 decoration-[#B5892E] hover:text-[#19345E] disabled:opacity-50 cursor-pointer"
+            >
+              {allFilteredSelected
+                ? 'Unselect All'
+                : `Select All (${filteredRegistrations.length})`}
+            </button>
+            {selectedIds.size > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedIds(new Set())}
+                className="text-xs text-[#525E70] hover:text-[#102340] cursor-pointer"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={handleRequestBulkDelete}
+              disabled={selectedIds.size === 0 || deleting}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-red-700 rounded-lg hover:bg-red-800 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Delete Selected ({selectedIds.size})</span>
+            </button>
+            <button
+              type="button"
+              onClick={toggleMultiSelectMode}
+              className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium text-[#525E70] bg-white border border-[#D5CFC2] rounded-lg hover:text-[#102340] transition-colors cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Cancel</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Table Area */}
       <div className="p-6">
@@ -636,78 +800,237 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
             <table className="w-full text-left border-collapse text-sm">
               <thead>
                 <tr className="border-b border-[#E2DDD2] text-xs font-medium text-[#525E70]">
+                  {multiSelectMode && (
+                    <th className="py-3 pr-3 w-8">
+                      <input
+                        type="checkbox"
+                        checked={allFilteredSelected}
+                        onChange={toggleSelectAllFiltered}
+                        aria-label="Select all visible registrations"
+                        className="w-4 h-4 rounded border-[#B8B0A0] accent-[#102340] cursor-pointer"
+                      />
+                    </th>
+                  )}
                   <th className="py-3 pr-4 whitespace-nowrap">Reference ID</th>
                   <th className="py-3 px-4 whitespace-nowrap">Student &amp; Parent</th>
                   <th className="py-3 px-4 whitespace-nowrap">Contact</th>
                   <th className="py-3 px-4 whitespace-nowrap">Current School &amp; Class</th>
                   <th className="py-3 px-4 whitespace-nowrap">Exam Mode</th>
                   <th className="py-3 px-4 whitespace-nowrap">Submitted</th>
-                  <th className="py-3 pl-4 whitespace-nowrap text-right">Admit Card</th>
+                  <th className="py-3 pl-4 whitespace-nowrap text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFECE4]">
-                {filteredRegistrations.map((item) => (
-                  <tr key={item.docId} className="hover:bg-[#FAF8F4] transition-colors align-top">
-                    <td className="py-3.5 pr-4 font-mono text-xs font-medium text-[#102340] whitespace-nowrap tabular-nums-strict">
-                      {item.referenceId}
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <div className="flex items-start gap-3">
-                        <div className="w-9 h-11 rounded border border-[#D5CFC2] bg-[#F8F6F1] overflow-hidden flex items-center justify-center shrink-0">
-                          {item.photoDataUrl ? (
-                            <img
-                              src={item.photoDataUrl}
-                              alt={item.studentName}
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <UserRound className="w-4 h-4 text-[#9AA3B0]" aria-hidden="true" />
-                          )}
-                        </div>
-                        <div>
-                          <div className="font-medium text-[#102340]">{item.studentName}</div>
-                          <div className="text-xs text-[#525E70] mt-0.5">
-                            Parent: {item.parentName}
+                {filteredRegistrations.map((item) => {
+                  const isSelected = selectedIds.has(item.docId);
+                  return (
+                    <tr
+                      key={item.docId}
+                      onClick={multiSelectMode ? () => toggleRowSelection(item.docId) : undefined}
+                      className={`transition-colors align-top ${
+                        multiSelectMode ? 'cursor-pointer' : ''
+                      } ${isSelected ? 'bg-[#F5F0E4]' : 'hover:bg-[#FAF8F4]'}`}
+                    >
+                      {multiSelectMode && (
+                        <td className="py-3.5 pr-3">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => toggleRowSelection(item.docId)}
+                            onClick={(e) => e.stopPropagation()}
+                            aria-label={`Select ${item.studentName}`}
+                            className="w-4 h-4 rounded border-[#B8B0A0] accent-[#102340] cursor-pointer"
+                          />
+                        </td>
+                      )}
+                      <td className="py-3.5 pr-4 font-mono text-xs font-medium text-[#102340] whitespace-nowrap tabular-nums-strict">
+                        {item.referenceId}
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <div className="flex items-start gap-3">
+                          <div className="w-9 h-11 rounded border border-[#D5CFC2] bg-[#F8F6F1] overflow-hidden flex items-center justify-center shrink-0">
+                            {item.photoDataUrl ? (
+                              <img
+                                src={item.photoDataUrl}
+                                alt={item.studentName}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <UserRound className="w-4 h-4 text-[#9AA3B0]" aria-hidden="true" />
+                            )}
+                          </div>
+                          <div>
+                            <div className="font-medium text-[#102340]">{item.studentName}</div>
+                            <div className="text-xs text-[#525E70] mt-0.5">
+                              Parent: {item.parentName}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <div className="font-mono text-xs text-[#102340] whitespace-nowrap tabular-nums-strict">
-                        +91 {item.phone}
-                      </div>
-                      <div className="text-xs text-[#525E70] mt-0.5 break-all">{item.email}</div>
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <div className="text-[#102340]">{item.currentSchool}</div>
-                      <div className="text-xs text-[#525E70] mt-0.5">
-                        {item.currentClass} · Applying {item.applyingClass}
-                      </div>
-                    </td>
-                    <td className="py-3.5 px-4 whitespace-nowrap">
-                      <span className="font-medium text-[#936D20]">{item.examMode}</span>
-                      <div className="text-xs text-[#525E70]">{item.examFormat}</div>
-                    </td>
-                    <td className="py-3.5 px-4 whitespace-nowrap font-mono text-xs text-[#525E70] tabular-nums-strict">
-                      {item.createdAtDisplay}
-                    </td>
-                    <td className="py-3.5 pl-4 whitespace-nowrap text-right">
-                      <button
-                        type="button"
-                        onClick={() => handleDownloadRowAdmitCard(item)}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#102340] bg-[#F8F6F1] border border-[#D5CFC2] rounded-md hover:bg-[#EFECE4] transition-colors cursor-pointer whitespace-nowrap"
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <div className="font-mono text-xs text-[#102340] whitespace-nowrap tabular-nums-strict">
+                          +91 {item.phone}
+                        </div>
+                        <div className="text-xs text-[#525E70] mt-0.5 break-all">{item.email}</div>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <div className="text-[#102340]">{item.currentSchool}</div>
+                        <div className="text-xs text-[#525E70] mt-0.5">
+                          {item.currentClass} · Applying {item.applyingClass}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <span className="font-medium text-[#936D20]">{item.examMode}</span>
+                        <div className="text-xs text-[#525E70]">{item.examFormat}</div>
+                      </td>
+                      <td className="py-3.5 px-4 whitespace-nowrap font-mono text-xs text-[#525E70] tabular-nums-strict">
+                        {item.createdAtDisplay}
+                      </td>
+                      <td
+                        className="py-3.5 pl-4 whitespace-nowrap text-right"
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>PDF</span>
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadRowAdmitCard(item)}
+                            title="Download Admit Card PDF"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#102340] bg-[#F8F6F1] border border-[#D5CFC2] rounded-md hover:bg-[#EFECE4] transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>PDF</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPendingDeleteRecords([item])}
+                            title={`Delete ${item.studentName}`}
+                            aria-label={`Delete registration for ${item.studentName}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-md hover:bg-red-100 transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Delete</span>
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         )}
       </div>
+
+      {/* Delete Confirmation Modal */}
+      {pendingDeleteRecords && pendingDeleteRecords.length > 0 && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-confirm-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#102340]/50 p-4"
+        >
+          <div className="w-full max-w-md bg-white border border-[#E2DDD2] rounded-xl overflow-hidden shadow-xl">
+            <div className="px-6 py-4 bg-[#FAF8F4] border-b border-[#E2DDD2] flex items-center justify-between">
+              <h2
+                id="delete-confirm-title"
+                className="font-display text-lg font-semibold text-[#102340]"
+              >
+                {pendingDeleteRecords.length === 1
+                  ? 'Delete Registration?'
+                  : `Delete ${pendingDeleteRecords.length} Registrations?`}
+              </h2>
+              <button
+                type="button"
+                onClick={() => !deleting && setPendingDeleteRecords(null)}
+                disabled={deleting}
+                aria-label="Close dialog"
+                className="p-1 text-[#525E70] hover:text-[#102340] cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4 text-sm text-[#525E70]">
+              {pendingDeleteRecords.length === 1 ? (
+                <p className="leading-relaxed">
+                  This will permanently remove{' '}
+                  <span className="font-semibold text-[#102340]">
+                    {pendingDeleteRecords[0].studentName}
+                  </span>{' '}
+                  (
+                  <span className="font-mono text-xs text-[#102340]">
+                    {pendingDeleteRecords[0].referenceId}
+                  </span>
+                  ) from the database. This action cannot be undone.
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  <p className="leading-relaxed">
+                    This will permanently delete{' '}
+                    <span className="font-semibold text-[#102340]">
+                      {pendingDeleteRecords.length} selected student registrations
+                    </span>{' '}
+                    from the database. This action cannot be undone.
+                  </p>
+                  <ul className="max-h-36 overflow-y-auto rounded-lg border border-[#E2DDD2] bg-[#FAF8F4] divide-y divide-[#EFECE4] text-xs">
+                    {pendingDeleteRecords.slice(0, 6).map((rec) => (
+                      <li
+                        key={rec.docId}
+                        className="px-3 py-2 flex items-center justify-between gap-2"
+                      >
+                        <span className="font-medium text-[#102340] truncate">
+                          {rec.studentName}
+                        </span>
+                        <span className="font-mono text-[#525E70] shrink-0">
+                          {rec.referenceId}
+                        </span>
+                      </li>
+                    ))}
+                    {pendingDeleteRecords.length > 6 && (
+                      <li className="px-3 py-2 text-[#525E70]">
+                        …and {pendingDeleteRecords.length - 6} more
+                      </li>
+                    )}
+                  </ul>
+                </div>
+              )}
+
+              <div className="pt-2 flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setPendingDeleteRecords(null)}
+                  disabled={deleting}
+                  className="px-4 py-2 text-xs sm:text-sm font-medium text-[#525E70] bg-white border border-[#D5CFC2] rounded-lg hover:text-[#102340] disabled:opacity-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleConfirmDelete()}
+                  disabled={deleting}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-red-700 rounded-lg hover:bg-red-800 disabled:opacity-65 cursor-pointer"
+                >
+                  {deleting ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                      <span>Deleting…</span>
+                    </>
+                  ) : (
+                    <>
+                      <Trash2 className="w-4 h-4" aria-hidden="true" />
+                      <span>
+                        {pendingDeleteRecords.length === 1
+                          ? 'Delete Registration'
+                          : `Delete ${pendingDeleteRecords.length} Records`}
+                      </span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

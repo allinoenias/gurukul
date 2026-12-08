@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -9,6 +10,7 @@ import {
   setDoc,
   Timestamp,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import {
@@ -155,3 +157,30 @@ export async function fetchAdminRegistrations(): Promise<AdminRegistrationRecord
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
+
+export async function deleteAdminRegistration(docId: string): Promise<void> {
+  const path = `registrations/${docId}`;
+  try {
+    await deleteDoc(doc(db, 'registrations', docId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteMultipleAdminRegistrations(docIds: string[]): Promise<void> {
+  if (docIds.length === 0) return;
+  const CHUNK_SIZE = 450;
+  try {
+    for (let i = 0; i < docIds.length; i += CHUNK_SIZE) {
+      const chunk = docIds.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const id of chunk) {
+        batch.delete(doc(db, 'registrations', id));
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, 'registrations');
+  }
+}
+
