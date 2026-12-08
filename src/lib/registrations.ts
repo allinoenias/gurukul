@@ -10,6 +10,7 @@ import {
   RegistrationFormValues,
   sanitizeFormValues,
   SavedRegistration,
+  SubmissionDeviceOption,
   validateForm,
 } from './validation';
 
@@ -26,7 +27,7 @@ export async function submitGestRegistration(
   const { docId, referenceId } = generateRegistrationIdentifiers();
   const docPath = `registrations/${docId}`;
 
-  const firestorePayload = {
+  const sharedFields = {
     referenceId,
     studentName: sanitized.studentName,
     parentName: sanitized.parentName,
@@ -37,12 +38,28 @@ export async function submitGestRegistration(
     applyingClass: APPLYING_CLASS,
     examMode: sanitized.examMode as ExamModeOption,
     examFormat: EXAM_FORMAT,
+    submissionDevice: sanitized.submissionDevice as SubmissionDeviceOption,
     subjects: [...GEST_SUBJECTS],
-    createdAt: serverTimestamp(),
   };
 
+  // 1. Save to backend SQLite store so records are immediately available in the Admin Panel
+  const apiResponse = await fetch('/api/registrations', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ docId, ...sharedFields }),
+  });
+
+  if (!apiResponse.ok) {
+    const errBody = (await apiResponse.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(errBody?.error || 'Could not save registration right now. Please try again.');
+  }
+
+  // 2. Persist validated record to Firebase Firestore
   try {
-    await setDoc(doc(db, 'registrations', docId), firestorePayload);
+    await setDoc(doc(db, 'registrations', docId), {
+      ...sharedFields,
+      createdAt: serverTimestamp(),
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, docPath);
   }
@@ -54,17 +71,7 @@ export async function submitGestRegistration(
 
   return {
     docId,
-    referenceId,
-    studentName: sanitized.studentName,
-    parentName: sanitized.parentName,
-    email: sanitized.email,
-    phone: sanitized.phone,
-    currentSchool: sanitized.currentSchool,
-    currentClass: sanitized.currentClass as CurrentClassOption,
-    applyingClass: APPLYING_CLASS,
-    examMode: sanitized.examMode as ExamModeOption,
-    examFormat: EXAM_FORMAT,
-    subjects: [...GEST_SUBJECTS],
+    ...sharedFields,
     submittedAtDisplay,
   };
 }

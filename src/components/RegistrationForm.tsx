@@ -1,20 +1,29 @@
 import { FormEvent, useRef, useState } from 'react';
-import { AlertCircle, Check, Globe, Building2, Loader2 } from 'lucide-react';
+import {
+  AlertCircle,
+  Building2,
+  Check,
+  Globe,
+  Loader2,
+  Monitor,
+  Smartphone,
+} from 'lucide-react';
 import { submitGestRegistration } from '../lib/registrations';
 import {
   APPLYING_CLASS,
   buildWhatsAppUrl,
+  createInitialFormValues,
   CURRENT_CLASS_OPTIONS,
   CurrentClassOption,
   EXAM_FORMAT,
   ExamModeOption,
   GEST_SUBJECTS,
-  INITIAL_FORM_VALUES,
   normalizePhoneDigits,
   RegistrationErrors,
   RegistrationField,
   RegistrationFormValues,
   SavedRegistration,
+  SubmissionDeviceOption,
   VALIDATION_CONSTRAINTS,
   validateField,
   validateForm,
@@ -26,7 +35,7 @@ interface RegistrationFormProps {
 }
 
 export function RegistrationForm({ onSuccess }: RegistrationFormProps) {
-  const [values, setValues] = useState<RegistrationFormValues>(INITIAL_FORM_VALUES);
+  const [values, setValues] = useState<RegistrationFormValues>(() => createInitialFormValues());
   const [errors, setErrors] = useState<RegistrationErrors>({});
   const [touched, setTouched] = useState<Partial<Record<RegistrationField, boolean>>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -58,6 +67,13 @@ export function RegistrationForm({ onSuccess }: RegistrationFormProps) {
     setSubmitError(null);
   };
 
+  const handleDeviceSelect = (device: SubmissionDeviceOption) => {
+    setValues((prev) => ({ ...prev, submissionDevice: device }));
+    setTouched((prev) => ({ ...prev, submissionDevice: true }));
+    setErrors((prev) => ({ ...prev, submissionDevice: undefined }));
+    setSubmitError(null);
+  };
+
   const focusFirstError = (validationErrors: RegistrationErrors) => {
     const fieldOrder: RegistrationField[] = [
       'studentName',
@@ -81,6 +97,7 @@ export function RegistrationForm({ onSuccess }: RegistrationFormProps) {
 
     const validationErrors = validateForm(values);
     setTouched({
+      submissionDevice: true,
       studentName: true,
       parentName: true,
       email: true,
@@ -99,13 +116,17 @@ export function RegistrationForm({ onSuccess }: RegistrationFormProps) {
     setIsSubmitting(true);
     try {
       const savedRecord = await submitGestRegistration(values);
-      const whatsappLink = document.createElement('a');
-      whatsappLink.href = buildWhatsAppUrl(savedRecord);
-      whatsappLink.target = '_blank';
-      whatsappLink.rel = 'noopener noreferrer';
-      document.body.appendChild(whatsappLink);
-      whatsappLink.click();
-      document.body.removeChild(whatsappLink);
+
+      if (savedRecord.submissionDevice === 'Mobile') {
+        const whatsappLink = document.createElement('a');
+        whatsappLink.href = buildWhatsAppUrl(savedRecord);
+        whatsappLink.target = '_blank';
+        whatsappLink.rel = 'noopener noreferrer';
+        document.body.appendChild(whatsappLink);
+        whatsappLink.click();
+        document.body.removeChild(whatsappLink);
+      }
+
       onSuccess(savedRecord);
     } catch (err) {
       const rawMessage = err instanceof Error ? err.message : '';
@@ -144,6 +165,88 @@ export function RegistrationForm({ onSuccess }: RegistrationFormProps) {
       )}
 
       <form ref={formRef} onSubmit={handleSubmit} noValidate className="space-y-7">
+        {/* Device Selection: Mobile (WhatsApp) vs Computer (Direct Admin Panel) */}
+        <fieldset className="space-y-3">
+          <legend className="text-sm font-medium text-[#1C2430]">
+            Are you registering from a Mobile phone or a Computer?
+          </legend>
+          <div
+            role="radiogroup"
+            aria-label="Registration device"
+            className="grid grid-cols-2 gap-3"
+          >
+            <button
+              type="button"
+              role="radio"
+              aria-checked={values.submissionDevice === 'Mobile'}
+              onClick={() => handleDeviceSelect('Mobile')}
+              className={`flex items-center justify-between gap-2 px-4 py-3 rounded-lg border text-left transition-all cursor-pointer ${
+                values.submissionDevice === 'Mobile'
+                  ? 'border-[#B5892E] bg-[#FDFBF6] ring-1 ring-[#B5892E]'
+                  : 'border-[#D5CFC2] bg-white hover:border-[#102340]/45'
+              }`}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Smartphone
+                  className={`w-4 h-4 shrink-0 ${
+                    values.submissionDevice === 'Mobile' ? 'text-[#936D20]' : 'text-[#525E70]'
+                  }`}
+                  aria-hidden="true"
+                />
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-[#102340] truncate">Mobile</div>
+                  <div className="text-[11px] text-[#525E70] truncate">Submits via WhatsApp</div>
+                </div>
+              </div>
+              <span
+                aria-hidden="true"
+                className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                  values.submissionDevice === 'Mobile'
+                    ? 'bg-[#102340] border-[#102340] text-white'
+                    : 'border-[#C5BEB0] bg-white'
+                }`}
+              >
+                {values.submissionDevice === 'Mobile' && <Check className="w-2.5 h-2.5" />}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="radio"
+              aria-checked={values.submissionDevice === 'Computer'}
+              onClick={() => handleDeviceSelect('Computer')}
+              className={`flex items-center justify-between gap-2 px-4 py-3 rounded-lg border text-left transition-all cursor-pointer ${
+                values.submissionDevice === 'Computer'
+                  ? 'border-[#B5892E] bg-[#FDFBF6] ring-1 ring-[#B5892E]'
+                  : 'border-[#D5CFC2] bg-white hover:border-[#102340]/45'
+              }`}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Monitor
+                  className={`w-4 h-4 shrink-0 ${
+                    values.submissionDevice === 'Computer' ? 'text-[#936D20]' : 'text-[#525E70]'
+                  }`}
+                  aria-hidden="true"
+                />
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-[#102340] truncate">Computer</div>
+                  <div className="text-[11px] text-[#525E70] truncate">Direct to school portal</div>
+                </div>
+              </div>
+              <span
+                aria-hidden="true"
+                className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                  values.submissionDevice === 'Computer'
+                    ? 'bg-[#102340] border-[#102340] text-white'
+                    : 'border-[#C5BEB0] bg-white'
+                }`}
+              >
+                {values.submissionDevice === 'Computer' && <Check className="w-2.5 h-2.5" />}
+              </span>
+            </button>
+          </div>
+        </fieldset>
+
         {/* Section 01: Student Personal Details */}
         <fieldset className="space-y-5">
           <legend className="w-full pb-2 border-b border-[#EFECE4] flex items-baseline gap-2.5">
@@ -293,7 +396,6 @@ export function RegistrationForm({ onSuccess }: RegistrationFormProps) {
             </span>
           </legend>
 
-          {/* Pre-assigned Target Grade Notice */}
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 rounded-lg bg-[#F8F6F1] border border-[#E2DDD2] text-sm">
             <span className="text-[#525E70]">Applying For Examination</span>
             <span className="font-semibold text-[#102340]">
@@ -384,7 +486,6 @@ export function RegistrationForm({ onSuccess }: RegistrationFormProps) {
             aria-label="Preferred examination mode"
             className="grid grid-cols-1 sm:grid-cols-2 gap-4"
           >
-            {/* Offline Mode Card */}
             <label
               className={`relative flex flex-col justify-between p-4 rounded-lg border cursor-pointer transition-all ${
                 values.examMode === 'Offline'
@@ -426,7 +527,6 @@ export function RegistrationForm({ onSuccess }: RegistrationFormProps) {
               </p>
             </label>
 
-            {/* Online Mode Card */}
             <label
               className={`relative flex flex-col justify-between p-4 rounded-lg border cursor-pointer transition-all ${
                 values.examMode === 'Online'
@@ -476,7 +576,6 @@ export function RegistrationForm({ onSuccess }: RegistrationFormProps) {
             </p>
           )}
 
-          {/* Clean unboxed syllabus reminder */}
           <p className="pt-1 text-xs text-[#525E70]">
             Included MCQ subjects:{' '}
             <span className="text-[#102340] font-medium">
@@ -501,13 +600,20 @@ export function RegistrationForm({ onSuccess }: RegistrationFormProps) {
               <span>Submit</span>
             )}
           </button>
-          <p className="text-xs text-[#525E70] text-center">
-            Submitting saves your entry and opens WhatsApp to{' '}
-            <span className="font-mono text-[#102340] tabular-nums-strict">
-              {WHATSAPP_NUMBER_DISPLAY}
-            </span>
-            .
-          </p>
+
+          {values.submissionDevice === 'Mobile' ? (
+            <p className="text-xs text-[#525E70] text-center">
+              Submitting saves your entry and opens WhatsApp to{' '}
+              <span className="font-mono text-[#102340] tabular-nums-strict">
+                {WHATSAPP_NUMBER_DISPLAY}
+              </span>
+              .
+            </p>
+          ) : (
+            <p className="text-xs text-[#525E70] text-center">
+              Submitting sends your registration directly to the Gurukul Senior Secondary School admin portal—no WhatsApp required.
+            </p>
+          )}
         </div>
       </form>
     </div>

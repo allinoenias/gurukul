@@ -30,6 +30,7 @@ service cloud.firestore {
           'applyingClass',
           'examMode',
           'examFormat',
+          'submissionDevice',
           'subjects',
           'createdAt'
         ])
@@ -44,6 +45,7 @@ service cloud.firestore {
           'applyingClass',
           'examMode',
           'examFormat',
+          'submissionDevice',
           'subjects',
           'createdAt'
         ])
@@ -87,6 +89,10 @@ service cloud.firestore {
         && data.examFormat is string
         && data.examFormat.size() == 3
         && data.examFormat == 'MCQ'
+        && data.submissionDevice is string
+        && data.submissionDevice.size() >= 6
+        && data.submissionDevice.size() <= 8
+        && data.submissionDevice in ['Mobile', 'Computer']
         && data.subjects is list
         && data.subjects.size() == 4
         && data.subjects[0] is string

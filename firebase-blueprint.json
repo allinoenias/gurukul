@@ -87,6 +87,16 @@
           "minLength": 3,
           "maxLength": 3
         },
+        "submissionDevice": {
+          "type": "string",
+          "description": "Device selected by applicant (Mobile uses WhatsApp; Computer routes directly to Admin Panel).",
+          "enum": [
+            "Mobile",
+            "Computer"
+          ],
+          "minLength": 6,
+          "maxLength": 8
+        },
         "subjects": {
           "type": "array",
           "description": "Fixed list of 4 MCQ scholarship test subjects."
@@ -108,6 +118,7 @@
         "applyingClass",
         "examMode",
         "examFormat",
+        "submissionDevice",
         "subjects",
         "createdAt"
       ]

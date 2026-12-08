@@ -1,7 +1,7 @@
 /**
  * Validation Blueprint & WhatsApp Payload Builder for GEST Class IX.
- * All length limits, enums, and regex patterns mirror firebase-blueprint.json
- * and firestore.rules verbatim to guarantee client/database synchronicity.
+ * All length limits, enums, and regex patterns mirror firebase-blueprint.json,
+ * firestore.rules, and server.ts verbatim to guarantee end-to-end synchronicity.
  */
 
 export const SCHOOL_NAME = 'Gurukul Senior Secondary School, Dibrugarh';
@@ -31,6 +31,9 @@ export type CurrentClassOption = (typeof CURRENT_CLASS_OPTIONS)[number];
 
 export const EXAM_MODES = ['Online', 'Offline'] as const;
 export type ExamModeOption = (typeof EXAM_MODES)[number];
+
+export const SUBMISSION_DEVICES = ['Mobile', 'Computer'] as const;
+export type SubmissionDeviceOption = (typeof SUBMISSION_DEVICES)[number];
 
 // Verbatim blueprint constraints from firebase-blueprint.json
 export const VALIDATION_CONSTRAINTS = {
@@ -74,6 +77,7 @@ export interface RegistrationFormValues {
   currentSchool: string;
   currentClass: CurrentClassOption | '';
   examMode: ExamModeOption | '';
+  submissionDevice: SubmissionDeviceOption;
 }
 
 export type RegistrationField = keyof RegistrationFormValues;
@@ -91,19 +95,30 @@ export interface SavedRegistration {
   applyingClass: typeof APPLYING_CLASS;
   examMode: ExamModeOption;
   examFormat: typeof EXAM_FORMAT;
+  submissionDevice: SubmissionDeviceOption;
   subjects: readonly string[];
   submittedAtDisplay: string;
 }
 
-export const INITIAL_FORM_VALUES: RegistrationFormValues = {
-  studentName: '',
-  parentName: '',
-  email: '',
-  phone: '',
-  currentSchool: '',
-  currentClass: '',
-  examMode: 'Offline',
-};
+export function detectDefaultDevice(): SubmissionDeviceOption {
+  if (typeof window === 'undefined') return 'Mobile';
+  const isNarrow = window.innerWidth < 768;
+  const isTouchUa = /Android|iPhone|iPad|iPod|Mobile/i.test(window.navigator.userAgent);
+  return isNarrow || isTouchUa ? 'Mobile' : 'Computer';
+}
+
+export function createInitialFormValues(): RegistrationFormValues {
+  return {
+    studentName: '',
+    parentName: '',
+    email: '',
+    phone: '',
+    currentSchool: '',
+    currentClass: '',
+    examMode: 'Offline',
+    submissionDevice: detectDefaultDevice(),
+  };
+}
 
 function collapseSpaces(value: string): string {
   return value.trim().replace(/\s+/g, ' ');
@@ -129,6 +144,7 @@ export function sanitizeFormValues(values: RegistrationFormValues): Registration
     currentSchool: collapseSpaces(values.currentSchool).slice(0, VALIDATION_CONSTRAINTS.currentSchool.maxLength),
     currentClass: values.currentClass,
     examMode: values.examMode,
+    submissionDevice: values.submissionDevice,
   };
 }
 
@@ -218,12 +234,20 @@ export function validateField(field: RegistrationField, rawValue: string): strin
       }
       return undefined;
     }
+
+    case 'submissionDevice': {
+      if (!SUBMISSION_DEVICES.includes(rawValue as SubmissionDeviceOption)) {
+        return 'Please choose Mobile or Computer.';
+      }
+      return undefined;
+    }
   }
 }
 
 export function validateForm(values: RegistrationFormValues): RegistrationErrors {
   const errors: RegistrationErrors = {};
   const fields: RegistrationField[] = [
+    'submissionDevice',
     'studentName',
     'parentName',
     'email',

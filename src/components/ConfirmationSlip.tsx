@@ -15,6 +15,7 @@ interface ConfirmationSlipProps {
 export function ConfirmationSlip({ record, onRegisterAnother }: ConfirmationSlipProps) {
   const [copied, setCopied] = useState(false);
 
+  const isMobileFlow = record.submissionDevice === 'Mobile';
   const whatsappUrl = buildWhatsAppUrl(record);
   const formattedMessage = formatWhatsAppMessage(record);
 
@@ -46,13 +47,19 @@ export function ConfirmationSlip({ record, onRegisterAnother }: ConfirmationSlip
       <div className="pb-6 border-b border-[#E2DDD2]">
         <div className="flex items-center gap-2 text-[#15803D] text-sm font-semibold">
           <CheckCircle2 className="w-5 h-5 shrink-0" aria-hidden="true" />
-          <span>Registration Recorded in Database</span>
+          <span>
+            {isMobileFlow
+              ? 'Registration Recorded — Ready for WhatsApp'
+              : 'Registration Submitted to School Admin Panel'}
+          </span>
         </div>
         <h2 className="mt-2 font-display text-2xl sm:text-[1.75rem] font-semibold text-[#102340]">
-          Complete Submission on WhatsApp
+          {isMobileFlow ? 'Complete Submission on WhatsApp' : 'Registration Confirmed'}
         </h2>
         <p className="mt-2 text-sm text-[#525E70] leading-relaxed">
-          Your GEST Class IX entry has been validated and saved. Click the button below to forward your complete registration slip to the Gurukul Senior Secondary School admissions desk on WhatsApp.
+          {isMobileFlow
+            ? 'Your GEST Class IX registration is saved. If WhatsApp did not open automatically, tap the button below to send your details to the admissions desk.'
+            : 'Your GEST Class IX registration has been validated and sent directly to the Gurukul Senior Secondary School admissions panel. Please note your Reference ID below for future correspondence.'}
         </p>
 
         <div className="mt-5 p-4 rounded-lg bg-[#F8F6F1] border border-[#E2DDD2] flex flex-wrap items-center justify-between gap-2">
@@ -65,41 +72,45 @@ export function ConfirmationSlip({ record, onRegisterAnother }: ConfirmationSlip
         </div>
       </div>
 
-      {/* Primary WhatsApp Action */}
+      {/* Actions */}
       <div className="mt-6 space-y-3">
-        <a
-          href={whatsappUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="w-full inline-flex items-center justify-center gap-2.5 px-6 py-3.5 text-sm sm:text-[15px] font-semibold text-white bg-[#15803D] rounded-lg hover:bg-[#166534] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#15803D]"
-        >
-          <MessageCircle className="w-5 h-5 shrink-0" aria-hidden="true" />
-          <span>Send Registration via WhatsApp ({WHATSAPP_NUMBER_DISPLAY})</span>
-        </a>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <button
-            type="button"
-            onClick={handleCopyMessage}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-[#102340] bg-[#F8F6F1] border border-[#D5CFC2] rounded-lg hover:bg-[#EFECE4] transition-colors cursor-pointer whitespace-nowrap"
+        {isMobileFlow && (
+          <a
+            href={whatsappUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full inline-flex items-center justify-center gap-2.5 px-6 py-3.5 text-sm sm:text-[15px] font-semibold text-white bg-[#15803D] rounded-lg hover:bg-[#166534] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#15803D]"
           >
-            {copied ? (
-              <>
-                <Check className="w-4 h-4 text-[#15803D]" aria-hidden="true" />
-                <span>Message Copied</span>
-              </>
-            ) : (
-              <>
-                <Copy className="w-4 h-4" aria-hidden="true" />
-                <span>Copy WhatsApp Text</span>
-              </>
-            )}
-          </button>
+            <MessageCircle className="w-5 h-5 shrink-0" aria-hidden="true" />
+            <span>Open WhatsApp ({WHATSAPP_NUMBER_DISPLAY})</span>
+          </a>
+        )}
+
+        <div className={`grid grid-cols-1 ${isMobileFlow ? 'sm:grid-cols-2' : ''} gap-3`}>
+          {isMobileFlow && (
+            <button
+              type="button"
+              onClick={handleCopyMessage}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-[#102340] bg-[#F8F6F1] border border-[#D5CFC2] rounded-lg hover:bg-[#EFECE4] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {copied ? (
+                <>
+                  <Check className="w-4 h-4 text-[#15803D]" aria-hidden="true" />
+                  <span>Message Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-4 h-4" aria-hidden="true" />
+                  <span>Copy WhatsApp Text</span>
+                </>
+              )}
+            </button>
+          )}
 
           <button
             type="button"
             onClick={onRegisterAnother}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-[#525E70] bg-white border border-[#D5CFC2] rounded-lg hover:text-[#102340] hover:border-[#102340]/40 transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-[#102340] bg-[#F8F6F1] border border-[#D5CFC2] rounded-lg hover:bg-[#EFECE4] transition-colors cursor-pointer whitespace-nowrap"
           >
             <RotateCcw className="w-4 h-4" aria-hidden="true" />
             <span>Register Another Student</span>
@@ -148,6 +159,12 @@ export function ConfirmationSlip({ record, onRegisterAnother }: ConfirmationSlip
           <div className="py-2.5 grid grid-cols-3 gap-4">
             <dt className="text-[#525E70]">Selected Mode</dt>
             <dd className="col-span-2 font-semibold text-[#936D20]">{record.examMode} Mode</dd>
+          </div>
+          <div className="py-2.5 grid grid-cols-3 gap-4">
+            <dt className="text-[#525E70]">Submitted Via</dt>
+            <dd className="col-span-2 text-[#102340]">
+              {isMobileFlow ? 'Mobile (WhatsApp + Database)' : 'Computer (School Admin Panel)'}
+            </dd>
           </div>
           <div className="py-2.5 grid grid-cols-3 gap-4">
             <dt className="text-[#525E70]">Subjects</dt>
