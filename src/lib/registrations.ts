@@ -1,4 +1,15 @@
-import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  where,
+} from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import {
   APPLYING_CLASS,
@@ -13,14 +24,22 @@ import {
   validateForm,
 } from './validation';
 
-function isFirestorePermissionError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false;
-  const code = 'code' in error ? String((error as { code?: unknown }).code) : '';
-  const message = error instanceof Error ? error.message : String(error);
-  return (
-    code.includes('permission-denied') ||
-    message.toLowerCase().includes('missing or insufficient permissions')
-  );
+export interface AdminRegistrationRecord {
+  docId: string;
+  referenceId: string;
+  studentName: string;
+  parentName: string;
+  email: string;
+  phone: string;
+  currentSchool: string;
+  currentClass: string;
+  applyingClass: string;
+  examMode: string;
+  examFormat: string;
+  subjects: string[];
+  photoDataUrl: string;
+  createdAtMs: number;
+  createdAtDisplay: string;
 }
 
 export async function submitGestRegistration(
@@ -36,7 +55,7 @@ export async function submitGestRegistration(
   const { docId, referenceId } = generateRegistrationIdentifiers();
   const docPath = `registrations/${docId}`;
 
-  const textFields = {
+  const registrationFields = {
     referenceId,
     studentName: sanitized.studentName,
     parentName: sanitized.parentName,
@@ -47,47 +66,17 @@ export async function submitGestRegistration(
     applyingClass: APPLYING_CLASS,
     examMode: sanitized.examMode as ExamModeOption,
     examFormat: EXAM_FORMAT,
+    photoDataUrl: sanitized.photoDataUrl,
     subjects: [...GEST_SUBJECTS],
   };
 
-  // 1. Save full record (including compressed passport photo) to backend SQLite store for Admin Panel
-  const apiResponse = await fetch('/api/registrations', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    },
-    body: JSON.stringify({
-      docId,
-      ...textFields,
-      photoDataUrl: sanitized.photoDataUrl,
-    }),
-  });
-
-  const contentType = apiResponse.headers.get('content-type') || '';
-  const isJson = contentType.includes('application/json');
-
-  if (!apiResponse.ok || !isJson) {
-    const errBody = isJson
-      ? ((await apiResponse.json().catch(() => null)) as { error?: string } | null)
-      : null;
-    throw new Error(
-      errBody?.error || 'Could not save your registration right now. Please try again.',
-    );
-  }
-
-  // 2. Persist validated text record to Firebase Firestore (no base64 blobs stored in Firestore)
   try {
     await setDoc(doc(db, 'registrations', docId), {
-      ...textFields,
+      ...registrationFields,
       createdAt: serverTimestamp(),
     });
   } catch (error) {
-    if (isFirestorePermissionError(error)) {
-      handleFirestoreError(error, OperationType.CREATE, docPath);
-    }
-    console.warn('Firestore backup write encountered an error:', error);
+    handleFirestoreError(error, OperationType.CREATE, docPath);
   }
 
   const submittedAtDisplay = new Intl.DateTimeFormat('en-IN', {
@@ -97,8 +86,72 @@ export async function submitGestRegistration(
 
   return {
     docId,
-    ...textFields,
-    photoDataUrl: sanitized.photoDataUrl,
+    ...registrationFields,
     submittedAtDisplay,
   };
+}
+
+export async function checkIsAuthorizedAdmin(uid: string): Promise<boolean> {
+  const path = `admins/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'admins', uid));
+    return snap.exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function fetchAdminRegistrations(): Promise<AdminRegistrationRecord[]> {
+  const path = 'registrations';
+  try {
+    // Single-field where clause matches firestore.rules without requiring a composite index
+    const q = query(
+      collection(db, path),
+      where('applyingClass', '==', APPLYING_CLASS),
+      limit(250),
+    );
+    const snapshot = await getDocs(q);
+
+    const records: AdminRegistrationRecord[] = snapshot.docs.map((docSnap) => {
+      const data = docSnap.data();
+      const createdAtField = data.createdAt;
+      const createdAtMs =
+        createdAtField instanceof Timestamp
+          ? createdAtField.toMillis()
+          : typeof createdAtField === 'string'
+            ? Date.parse(createdAtField) || 0
+            : 0;
+
+      const createdAtDisplay = createdAtMs
+        ? new Intl.DateTimeFormat('en-IN', {
+            dateStyle: 'medium',
+            timeStyle: 'short',
+          }).format(new Date(createdAtMs))
+        : '—';
+
+      return {
+        docId: docSnap.id,
+        referenceId: String(data.referenceId || ''),
+        studentName: String(data.studentName || ''),
+        parentName: String(data.parentName || ''),
+        email: String(data.email || ''),
+        phone: String(data.phone || ''),
+        currentSchool: String(data.currentSchool || ''),
+        currentClass: String(data.currentClass || ''),
+        applyingClass: String(data.applyingClass || APPLYING_CLASS),
+        examMode: String(data.examMode || ''),
+        examFormat: String(data.examFormat || EXAM_FORMAT),
+        subjects: Array.isArray(data.subjects) ? (data.subjects as string[]) : [...GEST_SUBJECTS],
+        photoDataUrl: typeof data.photoDataUrl === 'string' ? data.photoDataUrl : '',
+        createdAtMs,
+        createdAtDisplay,
+      };
+    });
+
+    // Sort newest first in memory
+    records.sort((a, b) => b.createdAtMs - a.createdAtMs);
+    return records;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
 }

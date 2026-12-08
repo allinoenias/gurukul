@@ -62,8 +62,9 @@ export const VALIDATION_CONSTRAINTS = {
     pattern: /^[A-Za-z0-9][A-Za-z0-9 .,'&()\-/]{1,119}$/,
   },
   photoDataUrl: {
-    maxLength: 150_000,
-    pattern: /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/,
+    minLength: 30,
+    maxLength: 40_000,
+    pattern: /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/,
   },
 } as const;
 

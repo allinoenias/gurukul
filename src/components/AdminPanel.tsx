@@ -1,7 +1,10 @@
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, signInWithEmailAndPassword, signOut, type User } from 'firebase/auth';
 import {
   AlertCircle,
   ArrowLeft,
+  Check,
+  Copy,
   Download,
   Eye,
   EyeOff,
@@ -13,7 +16,14 @@ import {
   Search,
   UserRound,
 } from 'lucide-react';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { downloadAdmitCardPdf } from '../lib/admitCardPdf';
+import { auth } from '../lib/firebase';
+import {
+  AdminRegistrationRecord,
+  checkIsAuthorizedAdmin,
+  fetchAdminRegistrations,
+} from '../lib/registrations';
 import {
   APPLYING_CLASS,
   CurrentClassOption,
@@ -24,31 +34,24 @@ import {
   SCHOOL_NAME,
 } from '../lib/validation';
 
-interface AdminRegistrationItem {
-  docId: string;
-  referenceId: string;
-  studentName: string;
-  parentName: string;
-  email: string;
-  phone: string;
-  currentSchool: string;
-  currentClass: string;
-  applyingClass: string;
-  examMode: string;
-  examFormat: string;
-  subjects: string[];
-  photoDataUrl: string;
-  createdAt: string;
-}
-
-interface AdminStats {
-  total: number;
-  offlineCount: number;
-  onlineCount: number;
-}
+const ADMIN_LOGIN_DOMAIN = 'gest.gurukul.edu';
 
 interface AdminPanelProps {
   onBack: () => void;
+}
+
+function resolveLoginEmail(input: string): string {
+  const trimmed = input.trim().toLowerCase();
+  if (trimmed.includes('@')) return trimmed;
+  return `${trimmed}@${ADMIN_LOGIN_DOMAIN}`;
+}
+
+function displayLoginLabel(email: string | null): string {
+  if (!email) return 'Admin';
+  if (email.endsWith(`@${ADMIN_LOGIN_DOMAIN}`)) {
+    return email.slice(0, -(`@${ADMIN_LOGIN_DOMAIN}`).length);
+  }
+  return email;
 }
 
 function escapeCsvCell(value: string): string {
@@ -57,149 +60,92 @@ function escapeCsvCell(value: string): string {
   return `"${escaped}"`;
 }
 
+function mapFirebaseAuthError(error: unknown): string {
+  const code =
+    error && typeof error === 'object' && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+
+  if (code === 'auth/operation-not-allowed') {
+    return 'Email/Password sign-in is not enabled in Firebase Authentication yet. Enable "Email/Password" in Firebase Console → Authentication → Sign-in method, then add your admin user.';
+  }
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/wrong-password' ||
+    code === 'auth/user-not-found'
+  ) {
+    return 'Invalid Login ID or Password. Make sure the user exists in Firebase Console → Authentication → Users (as <loginId>@gest.gurukul.edu) with Email/Password enabled.';
+  }
+  if (code === 'auth/too-many-requests') {
+    return 'Too many failed attempts. Please wait a few minutes and try again.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Network error contacting Firebase Authentication. Please check your connection and try again.';
+  }
+  return 'Sign-in failed. Please verify your Login ID and Password.';
+}
+
 export function AdminPanel({ onBack }: AdminPanelProps) {
-  // Bearer token kept strictly in React memory (never localStorage or sessionStorage)
-  const [token, setToken] = useState<string | null>(null);
-  const [signedInId, setSignedInId] = useState<string>('');
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [isAuthorized, setIsAuthorized] = useState<boolean | null>(null);
+  const [copiedUid, setCopiedUid] = useState(false);
 
-  const [statusLoading, setStatusLoading] = useState(true);
-  const [isConfigured, setIsConfigured] = useState<boolean>(true);
-
-  // Auth form fields
+  // Login form state
   const [loginId, setLoginId] = useState('');
   const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
   // Registrations dashboard state
-  const [registrations, setRegistrations] = useState<AdminRegistrationItem[]>([]);
-  const [stats, setStats] = useState<AdminStats>({
-    total: 0,
-    offlineCount: 0,
-    onlineCount: 0,
-  });
+  const [registrations, setRegistrations] = useState<AdminRegistrationRecord[]>([]);
   const [listLoading, setListLoading] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
   const [modeFilter, setModeFilter] = useState<'All' | 'Offline' | 'Online'>('All');
   const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
-    let active = true;
-    async function loadStatus() {
-      try {
-        const res = await fetch('/api/admin/status');
-        if (!res.ok) throw new Error('Unable to reach server.');
-        const data = (await res.json()) as { configured: boolean };
-        if (active) {
-          setIsConfigured(Boolean(data.configured));
-        }
-      } catch {
-        if (active) {
-          setAuthError('Unable to check admin login status. Please refresh and try again.');
-        }
-      } finally {
-        if (active) setStatusLoading(false);
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      setAuthReady(true);
+      if (!currentUser) {
+        setIsAuthorized(null);
+        setRegistrations([]);
       }
-    }
-    void loadStatus();
-    return () => {
-      active = false;
-    };
+    });
+    return unsubscribe;
   }, []);
 
-  const fetchRegistrations = useCallback(
-    async (authToken: string) => {
-      setListLoading(true);
-      setListError(null);
-      try {
-        const params = new URLSearchParams();
-        if (modeFilter !== 'All') params.set('mode', modeFilter);
-        if (searchQuery.trim()) params.set('search', searchQuery.trim());
-
-        const res = await fetch(`/api/admin/registrations?${params.toString()}`, {
-          headers: { Authorization: `Bearer ${authToken}` },
-        });
-
-        if (res.status === 401) {
-          setToken(null);
-          setSignedInId('');
-          setAuthError('Your session expired. Please sign in again.');
-          return;
-        }
-
-        if (!res.ok) {
-          throw new Error('Could not load student registrations.');
-        }
-
-        const data = (await res.json()) as {
-          stats: AdminStats;
-          registrations: AdminRegistrationItem[];
-        };
-        setStats(data.stats);
-        setRegistrations(data.registrations);
-      } catch (err) {
-        setListError(err instanceof Error ? err.message : 'Failed to load registrations.');
-      } finally {
-        setListLoading(false);
+  const loadAuthorizedData = useCallback(async (uid: string) => {
+    setListLoading(true);
+    setListError(null);
+    try {
+      const rows = await fetchAdminRegistrations();
+      setIsAuthorized(true);
+      setRegistrations(rows);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('Missing or insufficient permissions') || msg.includes('permission-denied')) {
+        const hasDoc = await checkIsAuthorizedAdmin(uid).catch(() => false);
+        setIsAuthorized(hasDoc);
+        setRegistrations([]);
+      } else if (msg.includes('Quota exceeded')) {
+        setIsAuthorized(true);
+        setListError('Firestore daily quota reached. Please try again tomorrow.');
+      } else {
+        setIsAuthorized(true);
+        setListError('Could not load student registrations. Please try refreshing.');
       }
-    },
-    [modeFilter, searchQuery],
-  );
+    } finally {
+      setListLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    if (!token) return;
-    const timer = window.setTimeout(() => {
-      void fetchRegistrations(token);
-    }, 180);
-    return () => window.clearTimeout(timer);
-  }, [token, fetchRegistrations]);
-
-  const handleSetupSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    setAuthError(null);
-
-    if (loginId.trim().length < 3) {
-      setAuthError('Login ID must be at least 3 characters.');
-      return;
-    }
-    if (password.length < 8) {
-      setAuthError('Password must be at least 8 characters.');
-      return;
-    }
-    if (password !== confirmPassword) {
-      setAuthError('Passwords do not match.');
-      return;
-    }
-
-    setAuthSubmitting(true);
-    try {
-      const res = await fetch('/api/admin/setup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ loginId: loginId.trim(), password }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        token?: string;
-        loginId?: string;
-        error?: string;
-      };
-      if (!res.ok || !data.token) {
-        setAuthError(data.error || 'Could not complete admin setup.');
-        return;
-      }
-      setIsConfigured(true);
-      setToken(data.token);
-      setSignedInId(data.loginId || loginId.trim());
-      setPassword('');
-      setConfirmPassword('');
-    } catch {
-      setAuthError('Network error while setting up admin credentials.');
-    } finally {
-      setAuthSubmitting(false);
-    }
-  };
+    if (!authReady || !user?.uid) return;
+    void loadAuthorizedData(user.uid);
+  }, [authReady, user?.uid, loadAuthorizedData]);
 
   const handleLoginSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -212,46 +158,60 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
 
     setAuthSubmitting(true);
     try {
-      const res = await fetch('/api/admin/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ loginId: loginId.trim(), password }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        token?: string;
-        loginId?: string;
-        error?: string;
-      };
-      if (!res.ok || !data.token) {
-        setAuthError(data.error || 'Invalid Login ID or Password.');
-        return;
-      }
-      setToken(data.token);
-      setSignedInId(data.loginId || loginId.trim());
+      const resolvedEmail = resolveLoginEmail(loginId);
+      await signInWithEmailAndPassword(auth, resolvedEmail, password);
       setPassword('');
-    } catch {
-      setAuthError('Network error while signing in.');
+    } catch (err) {
+      setAuthError(mapFirebaseAuthError(err));
     } finally {
       setAuthSubmitting(false);
     }
   };
 
   const handleSignOut = async () => {
-    const activeToken = token;
-    setToken(null);
-    setSignedInId('');
-    setRegistrations([]);
-    if (activeToken) {
-      try {
-        await fetch('/api/admin/logout', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${activeToken}` },
-        });
-      } catch {
-        // Session already cleared in memory
-      }
+    setAuthError(null);
+    await signOut(auth);
+  };
+
+  const handleCopyUid = async (uid: string) => {
+    try {
+      await navigator.clipboard.writeText(uid);
+      setCopiedUid(true);
+      window.setTimeout(() => setCopiedUid(false), 2400);
+    } catch {
+      setCopiedUid(false);
     }
   };
+
+  const stats = useMemo(() => {
+    let offlineCount = 0;
+    let onlineCount = 0;
+    for (const item of registrations) {
+      if (item.examMode === 'Offline') offlineCount += 1;
+      if (item.examMode === 'Online') onlineCount += 1;
+    }
+    return {
+      total: registrations.length,
+      offlineCount,
+      onlineCount,
+    };
+  }, [registrations]);
+
+  const filteredRegistrations = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return registrations.filter((item) => {
+      if (modeFilter !== 'All' && item.examMode !== modeFilter) return false;
+      if (!q) return true;
+      return (
+        item.studentName.toLowerCase().includes(q) ||
+        item.parentName.toLowerCase().includes(q) ||
+        item.referenceId.toLowerCase().includes(q) ||
+        item.currentSchool.toLowerCase().includes(q) ||
+        item.phone.includes(q) ||
+        item.email.toLowerCase().includes(q)
+      );
+    });
+  }, [registrations, modeFilter, searchQuery]);
 
   const handleExportCsv = () => {
     const headers = [
@@ -268,7 +228,7 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
       'Submitted At',
     ];
 
-    const rows = registrations.map((item) => [
+    const rows = filteredRegistrations.map((item) => [
       item.referenceId,
       item.studentName,
       item.parentName,
@@ -279,7 +239,7 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
       item.applyingClass,
       item.examMode,
       item.examFormat,
-      new Date(item.createdAt).toLocaleString('en-IN'),
+      item.createdAtDisplay,
     ]);
 
     const csvLines = [
@@ -297,7 +257,7 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
     URL.revokeObjectURL(url);
   };
 
-  const handleDownloadRowAdmitCard = (item: AdminRegistrationItem) => {
+  const handleDownloadRowAdmitCard = (item: AdminRegistrationRecord) => {
     downloadAdmitCardPdf({
       docId: item.docId,
       referenceId: item.referenceId,
@@ -312,15 +272,22 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
       examFormat: EXAM_FORMAT,
       subjects: item.subjects,
       photoDataUrl: item.photoDataUrl,
-      submittedAtDisplay: new Intl.DateTimeFormat('en-IN', {
-        dateStyle: 'medium',
-        timeStyle: 'short',
-      }).format(new Date(item.createdAt)),
+      submittedAtDisplay: item.createdAtDisplay,
     });
   };
 
-  // Unauthenticated view: First-run Setup or Login Card
-  if (!token) {
+  // Loading auth state
+  if (!authReady) {
+    return (
+      <main className="w-full max-w-md bg-white border border-[#E2DDD2] rounded-xl p-10 flex items-center justify-center gap-2 text-sm text-[#525E70]">
+        <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+        <span>Checking session…</span>
+      </main>
+    );
+  }
+
+  // Unauthenticated: Admin Sign-In Form
+  if (!user) {
     return (
       <main className="w-full max-w-md bg-white border border-[#E2DDD2] rounded-xl overflow-hidden shadow-[0_1px_3px_rgba(16,35,64,0.06)]">
         <div className="bg-[#102340] px-6 py-6 border-b-[3px] border-[#B5892E]">
@@ -328,130 +295,85 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
           <h1 className="mt-1.5 font-display text-2xl font-semibold text-white">
             GEST Admin Panel
           </h1>
-          <p className="mt-1.5 text-xs text-[#D6DFEC]">
-            {statusLoading
-              ? 'Checking admin configuration…'
-              : isConfigured
-                ? 'Authorized school staff sign-in'
-                : 'One-time setup to claim your admin Login ID & Password'}
-          </p>
+          <p className="mt-1.5 text-xs text-[#D6DFEC]">Authorized school staff sign-in</p>
         </div>
 
         <div className="p-6 sm:p-7">
-          {statusLoading ? (
-            <div className="py-10 flex items-center justify-center gap-2 text-sm text-[#525E70]">
-              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-              <span>Loading…</span>
+          {authError && (
+            <div
+              role="alert"
+              className="mb-5 p-3.5 rounded-lg border border-red-200 bg-red-50 flex items-start gap-2.5"
+            >
+              <AlertCircle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" aria-hidden="true" />
+              <p className="text-xs sm:text-sm text-red-900 leading-relaxed">{authError}</p>
             </div>
-          ) : (
-            <>
-              {authError && (
-                <div
-                  role="alert"
-                  className="mb-5 p-3.5 rounded-lg border border-red-200 bg-red-50 flex items-start gap-2.5"
-                >
-                  <AlertCircle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" aria-hidden="true" />
-                  <p className="text-xs sm:text-sm text-red-900">{authError}</p>
-                </div>
-              )}
+          )}
 
-              {!isConfigured && (
-                <div className="mb-5 p-3.5 rounded-lg bg-[#F8F6F1] border border-[#E2DDD2] text-xs text-[#525E70] leading-relaxed">
-                  Set your school Admin Login ID and Password once below. Credentials are securely hashed on the server, and this setup screen locks automatically once saved.
-                </div>
-              )}
+          <form onSubmit={handleLoginSubmit} className="space-y-4">
+            <div>
+              <label htmlFor="admin-login-id" className="block text-sm font-medium text-[#1C2430]">
+                Login ID
+              </label>
+              <input
+                id="admin-login-id"
+                type="text"
+                autoComplete="username"
+                required
+                value={loginId}
+                onChange={(e) => setLoginId(e.target.value)}
+                placeholder="Enter admin login ID"
+                className="mt-1.5 w-full rounded-lg border border-[#D5CFC2] bg-white px-3.5 py-2.5 text-sm text-[#1C2430] placeholder:text-[#8A94A3] focus:outline-none focus:border-[#102340] focus:ring-2 focus:ring-[#B5892E]/25"
+              />
+            </div>
 
-              <form
-                onSubmit={isConfigured ? handleLoginSubmit : handleSetupSubmit}
-                className="space-y-4"
-              >
-                <div>
-                  <label htmlFor="admin-login-id" className="block text-sm font-medium text-[#1C2430]">
-                    Login ID
-                  </label>
-                  <input
-                    id="admin-login-id"
-                    type="text"
-                    autoComplete="username"
-                    required
-                    value={loginId}
-                    onChange={(e) => setLoginId(e.target.value)}
-                    placeholder="Enter admin login ID"
-                    className="mt-1.5 w-full rounded-lg border border-[#D5CFC2] bg-white px-3.5 py-2.5 text-sm text-[#1C2430] placeholder:text-[#8A94A3] focus:outline-none focus:border-[#102340] focus:ring-2 focus:ring-[#B5892E]/25"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="admin-password" className="block text-sm font-medium text-[#1C2430]">
-                    Password
-                  </label>
-                  <div className="relative mt-1.5">
-                    <input
-                      id="admin-password"
-                      type={showPassword ? 'text' : 'password'}
-                      autoComplete={isConfigured ? 'current-password' : 'new-password'}
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Enter password"
-                      className="w-full rounded-lg border border-[#D5CFC2] bg-white pl-3.5 pr-10 py-2.5 text-sm text-[#1C2430] placeholder:text-[#8A94A3] focus:outline-none focus:border-[#102340] focus:ring-2 focus:ring-[#B5892E]/25"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((prev) => !prev)}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#525E70] hover:text-[#102340] cursor-pointer"
-                    >
-                      {showPassword ? (
-                        <EyeOff className="w-4 h-4" aria-hidden="true" />
-                      ) : (
-                        <Eye className="w-4 h-4" aria-hidden="true" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                {!isConfigured && (
-                  <div>
-                    <label
-                      htmlFor="admin-confirm-password"
-                      className="block text-sm font-medium text-[#1C2430]"
-                    >
-                      Confirm Password
-                    </label>
-                    <input
-                      id="admin-confirm-password"
-                      type={showPassword ? 'text' : 'password'}
-                      autoComplete="new-password"
-                      required
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder="Re-enter password"
-                      className="mt-1.5 w-full rounded-lg border border-[#D5CFC2] bg-white px-3.5 py-2.5 text-sm text-[#1C2430] placeholder:text-[#8A94A3] focus:outline-none focus:border-[#102340] focus:ring-2 focus:ring-[#B5892E]/25"
-                    />
-                  </div>
-                )}
-
+            <div>
+              <label htmlFor="admin-password" className="block text-sm font-medium text-[#1C2430]">
+                Password
+              </label>
+              <div className="relative mt-1.5">
+                <input
+                  id="admin-password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter password"
+                  className="w-full rounded-lg border border-[#D5CFC2] bg-white pl-3.5 pr-10 py-2.5 text-sm text-[#1C2430] placeholder:text-[#8A94A3] focus:outline-none focus:border-[#102340] focus:ring-2 focus:ring-[#B5892E]/25"
+                />
                 <button
-                  type="submit"
-                  disabled={authSubmitting}
-                  className="w-full mt-2 inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[#102340] rounded-lg hover:bg-[#19345E] disabled:opacity-65 transition-colors cursor-pointer"
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#525E70] hover:text-[#102340] cursor-pointer"
                 >
-                  {authSubmitting ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                      <span>{isConfigured ? 'Signing In…' : 'Saving Credentials…'}</span>
-                    </>
+                  {showPassword ? (
+                    <EyeOff className="w-4 h-4" aria-hidden="true" />
                   ) : (
-                    <>
-                      <Lock className="w-4 h-4" aria-hidden="true" />
-                      <span>{isConfigured ? 'Sign In' : 'Save & Open Admin Panel'}</span>
-                    </>
+                    <Eye className="w-4 h-4" aria-hidden="true" />
                   )}
                 </button>
-              </form>
-            </>
-          )}
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={authSubmitting}
+              className="w-full mt-2 inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[#102340] rounded-lg hover:bg-[#19345E] disabled:opacity-65 transition-colors cursor-pointer"
+            >
+              {authSubmitting ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  <span>Signing In…</span>
+                </>
+              ) : (
+                <>
+                  <Lock className="w-4 h-4" aria-hidden="true" />
+                  <span>Sign In</span>
+                </>
+              )}
+            </button>
+          </form>
 
           <div className="mt-6 pt-4 border-t border-[#EFECE4]">
             <button
@@ -468,7 +390,105 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
     );
   }
 
-  // Authenticated Admin Dashboard
+  // Signed in via Firebase Auth, but UID not yet added to Firestore /admins/{uid}
+  if (isAuthorized === false) {
+    const firestoreConsoleUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId}/data`;
+
+    return (
+      <main className="w-full max-w-lg bg-white border border-[#E2DDD2] rounded-xl overflow-hidden shadow-[0_1px_3px_rgba(16,35,64,0.06)]">
+        <div className="bg-[#102340] px-6 py-6 border-b-[3px] border-[#B5892E]">
+          <p className="text-xs font-medium tracking-[0.14em] text-[#E5C985]">{SCHOOL_NAME}</p>
+          <h1 className="mt-1.5 font-display text-2xl font-semibold text-white">
+            Authorize Admin Access
+          </h1>
+          <p className="mt-1.5 text-xs text-[#D6DFEC]">
+            Signed in as <span className="font-mono text-white">{displayLoginLabel(user.email)}</span>
+          </p>
+        </div>
+
+        <div className="p-6 space-y-5 text-sm text-[#525E70]">
+          <p className="leading-relaxed">
+            Your sign-in succeeded, and student records are protected so only authorized admin accounts can view them. Complete this one-time step in your Firebase Console to activate access:
+          </p>
+
+          <div className="p-4 rounded-lg bg-[#F8F6F1] border border-[#E2DDD2] space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-[#525E70]">Your Admin User UID</span>
+              <button
+                type="button"
+                onClick={() => void handleCopyUid(user.uid)}
+                className="inline-flex items-center gap-1 text-xs font-medium text-[#102340] hover:underline cursor-pointer"
+              >
+                {copiedUid ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-[#15803D]" aria-hidden="true" />
+                    <span>Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Copy UID</span>
+                  </>
+                )}
+              </button>
+            </div>
+            <p className="font-mono text-xs text-[#102340] break-all">{user.uid}</p>
+          </div>
+
+          <ol className="list-decimal list-inside space-y-2 text-xs sm:text-sm leading-relaxed">
+            <li>
+              Open{' '}
+              <a
+                href={firestoreConsoleUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-[#102340] underline underline-offset-2 decoration-[#B5892E]"
+              >
+                Firestore Database Console
+              </a>
+              .
+            </li>
+            <li>
+              Start a collection named <span className="font-mono text-[#102340]">admins</span>.
+            </li>
+            <li>
+              Set Document ID to your UID above and add field{' '}
+              <span className="font-mono text-[#102340]">role</span> ={' '}
+              <span className="font-mono text-[#102340]">admin</span> (string), then click Save.
+            </li>
+          </ol>
+
+          <div className="pt-2 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => void loadAuthorizedData(user.uid)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white bg-[#102340] rounded-lg hover:bg-[#19345E] transition-colors cursor-pointer"
+            >
+              <RefreshCw className="w-4 h-4" aria-hidden="true" />
+              <span>Check Access Again</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-medium text-[#525E70] border border-[#D5CFC2] rounded-lg hover:text-[#102340] transition-colors cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" aria-hidden="true" />
+              <span>Sign Out</span>
+            </button>
+            <button
+              type="button"
+              onClick={onBack}
+              className="text-xs font-medium text-[#525E70] hover:text-[#102340] cursor-pointer ml-auto"
+            >
+              Back to Form
+            </button>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  // Authenticated & Authorized Admin Dashboard
   return (
     <main className="w-full max-w-6xl bg-white border border-[#E2DDD2] rounded-xl overflow-hidden shadow-[0_1px_3px_rgba(16,35,64,0.06)]">
       {/* Header Bar */}
@@ -479,7 +499,7 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
             {EXAM_SHORT_NAME} Admin Panel — {EXAM_FULL_NAME}
           </h1>
           <p className="mt-1 text-xs text-[#D6DFEC]">
-            Signed in as <span className="font-mono text-white">{signedInId}</span>
+            Signed in as <span className="font-mono text-white">{displayLoginLabel(user.email)}</span>
           </p>
         </div>
 
@@ -542,7 +562,6 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
             />
           </div>
 
-          {/* Exam Mode Segmented Filter */}
           <div className="inline-flex items-center p-1 rounded-lg bg-[#F3EFE6] border border-[#E2DDD2]">
             {(['All', 'Offline', 'Online'] as const).map((option) => (
               <button
@@ -564,17 +583,20 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
         <div className="flex items-center gap-2.5 shrink-0">
           <button
             type="button"
-            onClick={() => void fetchRegistrations(token)}
+            onClick={() => void loadAuthorizedData(user.uid)}
             disabled={listLoading}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#102340] bg-[#F8F6F1] border border-[#D5CFC2] rounded-lg hover:bg-[#EFECE4] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${listLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${listLoading ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
             <span>Refresh</span>
           </button>
           <button
             type="button"
             onClick={handleExportCsv}
-            disabled={registrations.length === 0}
+            disabled={filteredRegistrations.length === 0}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#102340] rounded-lg hover:bg-[#19345E] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
@@ -600,7 +622,7 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
             <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
             <span>Loading registrations…</span>
           </div>
-        ) : registrations.length === 0 ? (
+        ) : filteredRegistrations.length === 0 ? (
           <div className="py-14 text-center">
             <p className="font-display text-lg font-medium text-[#102340]">
               No registrations found
@@ -624,7 +646,7 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFECE4]">
-                {registrations.map((item) => (
+                {filteredRegistrations.map((item) => (
                   <tr key={item.docId} className="hover:bg-[#FAF8F4] transition-colors align-top">
                     <td className="py-3.5 pr-4 font-mono text-xs font-medium text-[#102340] whitespace-nowrap tabular-nums-strict">
                       {item.referenceId}
@@ -667,10 +689,7 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
                       <div className="text-xs text-[#525E70]">{item.examFormat}</div>
                     </td>
                     <td className="py-3.5 px-4 whitespace-nowrap font-mono text-xs text-[#525E70] tabular-nums-strict">
-                      {new Intl.DateTimeFormat('en-IN', {
-                        dateStyle: 'medium',
-                        timeStyle: 'short',
-                      }).format(new Date(item.createdAt))}
+                      {item.createdAtDisplay}
                     </td>
                     <td className="py-3.5 pl-4 whitespace-nowrap text-right">
                       <button

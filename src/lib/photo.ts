@@ -1,7 +1,8 @@
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const MAX_RAW_FILE_BYTES = 5 * 1024 * 1024; // 5 MB raw upload limit
-const TARGET_WIDTH = 240;
-const TARGET_HEIGHT = 300; // 4:5 passport ratio
+const TARGET_WIDTH = 180;
+const TARGET_HEIGHT = 225; // 4:5 passport ratio
+const MAX_DATA_URL_LENGTH = 39_000;
 
 export async function processPassportPhoto(file: File): Promise<string> {
   if (!ALLOWED_MIME_TYPES.has(file.type)) {
@@ -53,11 +54,14 @@ export async function processPassportPhoto(file: File): Promise<string> {
 
     ctx.drawImage(img, sx, sy, sw, sh, 0, 0, TARGET_WIDTH, TARGET_HEIGHT);
 
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.84);
-    if (dataUrl.length > 140_000) {
-      return canvas.toDataURL('image/jpeg', 0.68);
+    for (const quality of [0.78, 0.65, 0.52, 0.4]) {
+      const dataUrl = canvas.toDataURL('image/jpeg', quality);
+      if (dataUrl.length <= MAX_DATA_URL_LENGTH) {
+        return dataUrl;
+      }
     }
-    return dataUrl;
+
+    throw new Error('Photograph is too complex to compress. Please try a simpler passport photo.');
   } finally {
     URL.revokeObjectURL(objectUrl);
   }

@@ -16,6 +16,18 @@ service cloud.firestore {
       return request.resource.data;
     }
 
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Role-based admin check: primary school admin UID or /admins/{uid} allowlist documents
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.uid == 'F33sIxMadyVX5RvKZEtdJUlSAKg2'
+        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
     // Validation Blueprint for GEST Class IX Student Registration
     // Mirrors firebase-blueprint.json verbatim for validation synchronicity
     function isValidGestRegistration(data) {
@@ -30,6 +42,7 @@ service cloud.firestore {
           'applyingClass',
           'examMode',
           'examFormat',
+          'photoDataUrl',
           'subjects',
           'createdAt'
         ])
@@ -44,6 +57,7 @@ service cloud.firestore {
           'applyingClass',
           'examMode',
           'examFormat',
+          'photoDataUrl',
           'subjects',
           'createdAt'
         ])
@@ -87,6 +101,10 @@ service cloud.firestore {
         && data.examFormat is string
         && data.examFormat.size() == 3
         && data.examFormat == 'MCQ'
+        && data.photoDataUrl is string
+        && data.photoDataUrl.size() >= 30
+        && data.photoDataUrl.size() <= 40000
+        && data.photoDataUrl.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$')
         && data.subjects is list
         && data.subjects.size() == 4
         && data.subjects[0] is string
@@ -96,11 +114,18 @@ service cloud.firestore {
         && data.createdAt == request.time;
     }
 
-    // Write-only validated registration intake collection
-    // Public read, list, update, and delete are strictly denied to prevent PII exposure
+    // Admin allowlist: users can only check their own admin document; no client can ever write
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && request.auth.uid == adminId;
+      allow list, create, update, delete: if false;
+    }
+
+    // Student registrations: publicly creatable with strict validation, strictly admin-only readable
     match /registrations/{registrationId} {
-      allow get, list, update, delete: if false;
+      allow get: if isAdmin() && isValidId(registrationId);
+      allow list: if isAdmin() && resource.data.applyingClass == 'Class IX';
       allow create: if isValidId(registrationId) && isValidGestRegistration(incoming());
+      allow update, delete: if false;
     }
   }
 }

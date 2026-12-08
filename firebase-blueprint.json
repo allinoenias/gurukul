@@ -1,5 +1,20 @@
 {
   "entities": {
+    "AdminUser": {
+      "title": "Authorized GEST Admin",
+      "description": "Allowlist document granting read access to GEST registrations for an authorized Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "description": "Role marker for the administrator.",
+          "enum": ["admin"],
+          "minLength": 5,
+          "maxLength": 5
+        }
+      },
+      "required": ["role"]
+    },
     "GestRegistration": {
       "title": "GEST Class IX Registration",
       "description": "Student registration record for the Gurukul Entrance Scholarship Test (GEST) for Class IX at Gurukul Senior Secondary School, Dibrugarh.",
@@ -87,6 +102,13 @@
           "minLength": 3,
           "maxLength": 3
         },
+        "photoDataUrl": {
+          "type": "string",
+          "description": "Compact compressed passport JPEG thumbnail for Admit Card printing.",
+          "minLength": 30,
+          "maxLength": 40000,
+          "pattern": "^data:image/jpeg;base64,[A-Za-z0-9+/=]+$"
+        },
         "subjects": {
           "type": "array",
           "description": "Fixed list of 4 MCQ scholarship test subjects."
@@ -108,17 +130,24 @@
         "applyingClass",
         "examMode",
         "examFormat",
+        "photoDataUrl",
         "subjects",
         "createdAt"
       ]
     }
   },
   "firestore": {
+    "/admins/{adminId}": {
+      "schema": {
+        "$ref": "#/entities/AdminUser"
+      },
+      "description": "Authorized admin UIDs managed in Firebase Console."
+    },
     "/registrations/{registrationId}": {
       "schema": {
         "$ref": "#/entities/GestRegistration"
       },
-      "description": "Write-only validated collection storing student registrations for GEST Class IX."
+      "description": "Validated student registrations for GEST Class IX; publicly creatable, admin-only readable."
     }
   }
 }
