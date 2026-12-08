@@ -1,0 +1,6 @@
+{
+  "name": "GEST — Gurukul Entrance Scholarship Test",
+  "description": "Class IX scholarship test registration portal for Gurukul Senior Secondary School, Dibrugarh with database validation and WhatsApp submission.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

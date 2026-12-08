@@ -1,0 +1,106 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Deny all access by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Primitive Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 8 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    // Validation Blueprint for GEST Class IX Student Registration
+    // Mirrors firebase-blueprint.json verbatim for validation synchronicity
+    function isValidGestRegistration(data) {
+      return data.keys().hasAll([
+          'referenceId',
+          'studentName',
+          'parentName',
+          'email',
+          'phone',
+          'currentSchool',
+          'currentClass',
+          'applyingClass',
+          'examMode',
+          'examFormat',
+          'subjects',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'referenceId',
+          'studentName',
+          'parentName',
+          'email',
+          'phone',
+          'currentSchool',
+          'currentClass',
+          'applyingClass',
+          'examMode',
+          'examFormat',
+          'subjects',
+          'createdAt'
+        ])
+        && data.referenceId is string
+        && data.referenceId.size() == 16
+        && data.referenceId.matches('^GEST-2026-[A-Z0-9]{6}$')
+        && data.studentName is string
+        && data.studentName.size() >= 2
+        && data.studentName.size() <= 80
+        && data.studentName.matches("^[A-Za-z][A-Za-z .'\\-]{1,79}$")
+        && data.parentName is string
+        && data.parentName.size() >= 2
+        && data.parentName.size() <= 80
+        && data.parentName.matches("^[A-Za-z][A-Za-z .'\\-]{1,79}$")
+        && data.email is string
+        && data.email.size() >= 5
+        && data.email.size() <= 120
+        && data.email.matches('^[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}$')
+        && data.phone is string
+        && data.phone.size() == 10
+        && data.phone.matches('^[6-9][0-9]{9}$')
+        && data.currentSchool is string
+        && data.currentSchool.size() >= 2
+        && data.currentSchool.size() <= 120
+        && data.currentSchool.matches("^[A-Za-z0-9][A-Za-z0-9 .,'&()\\-/]{1,119}$")
+        && data.currentClass is string
+        && data.currentClass.size() >= 10
+        && data.currentClass.size() <= 30
+        && data.currentClass in [
+          'Class VIII (Pursuing)',
+          'Class VIII (Passed)',
+          'Class IX (Pursuing)'
+        ]
+        && data.applyingClass is string
+        && data.applyingClass.size() == 8
+        && data.applyingClass == 'Class IX'
+        && data.examMode is string
+        && data.examMode.size() >= 6
+        && data.examMode.size() <= 7
+        && data.examMode in ['Online', 'Offline']
+        && data.examFormat is string
+        && data.examFormat.size() == 3
+        && data.examFormat == 'MCQ'
+        && data.subjects is list
+        && data.subjects.size() == 4
+        && data.subjects[0] is string
+        && data.subjects.hasAll(['Mathematics', 'Science', 'English', 'Social Science'])
+        && data.subjects.hasOnly(['Mathematics', 'Science', 'English', 'Social Science'])
+        && data.createdAt is timestamp
+        && data.createdAt == request.time;
+    }
+
+    // Write-only validated registration intake collection
+    // Public read, list, update, and delete are strictly denied to prevent PII exposure
+    match /registrations/{registrationId} {
+      allow get, list, update, delete: if false;
+      allow create: if isValidId(registrationId) && isValidGestRegistration(incoming());
+    }
+  }
+}
