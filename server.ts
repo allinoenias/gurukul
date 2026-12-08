@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
@@ -26,12 +27,36 @@ const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const MAX_LOGIN_FAILURES = 10;
 const loginFailures = new Map<string, { count: number; resetAt: number }>();
 
-// Database initialization (Node built-in SQLite)
-const DATA_DIR = path.resolve(__dirname, 'data');
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+function resolveWritableDbPath(): string {
+  const candidates = [
+    path.resolve(__dirname, 'data'),
+    path.join(os.tmpdir(), 'gest-registrations-data'),
+  ];
+
+  for (const dir of candidates) {
+    try {
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      const probeFile = path.join(dir, '.write-probe');
+      fs.writeFileSync(probeFile, 'ok');
+      fs.unlinkSync(probeFile);
+
+      const candidateDb = path.join(dir, 'gest.db');
+      if (fs.existsSync(candidateDb)) {
+        fs.accessSync(candidateDb, fs.constants.R_OK | fs.constants.W_OK);
+      }
+      return candidateDb;
+    } catch {
+      // Try next writable directory
+    }
+  }
+
+  return ':memory:';
 }
-const DB_PATH = path.resolve(DATA_DIR, 'gest.db');
+
+// Database initialization (Node built-in SQLite)
+const DB_PATH = resolveWritableDbPath();
 const db = new DatabaseSync(DB_PATH);
 
 db.exec(`
@@ -59,10 +84,17 @@ db.exec(`
     exam_mode TEXT NOT NULL,
     exam_format TEXT NOT NULL,
     subjects_json TEXT NOT NULL,
-    submission_device TEXT NOT NULL,
+    submission_device TEXT NOT NULL DEFAULT 'Direct',
+    photo_data_url TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
   );
 `);
+
+// Safe migration for existing SQLite databases created before photo_data_url existed
+const tableColumns = db.prepare('PRAGMA table_info(registrations)').all() as Array<{ name: string }>;
+if (!tableColumns.some((col) => col.name === 'photo_data_url')) {
+  db.exec(`ALTER TABLE registrations ADD COLUMN photo_data_url TEXT NOT NULL DEFAULT '';`);
+}
 
 // Schema validation constants mirroring firebase-blueprint.json verbatim
 const CURRENT_CLASS_SET = new Set([
@@ -71,7 +103,6 @@ const CURRENT_CLASS_SET = new Set([
   'Class IX (Pursuing)',
 ]);
 const EXAM_MODE_SET = new Set(['Online', 'Offline']);
-const SUBMISSION_DEVICE_SET = new Set(['Mobile', 'Computer']);
 const REQUIRED_SUBJECTS = ['Mathematics', 'Science', 'English', 'Social Science'];
 
 const PATTERNS = {
@@ -82,7 +113,10 @@ const PATTERNS = {
   phone: /^[6-9][0-9]{9}$/,
   currentSchool: /^[A-Za-z0-9][A-Za-z0-9 .,'&()\-/]{1,119}$/,
   loginId: /^[A-Za-z0-9._@-]{3,64}$/,
+  photoDataUrl: /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/,
 };
+
+const MAX_PHOTO_DATA_URL_LENGTH = 150_000;
 
 interface ValidatedRegistrationPayload {
   docId: string;
@@ -97,7 +131,7 @@ interface ValidatedRegistrationPayload {
   examMode: string;
   examFormat: string;
   subjects: string[];
-  submissionDevice: string;
+  photoDataUrl: string;
 }
 
 interface AdminCredentialRow {
@@ -120,7 +154,7 @@ interface RegistrationRow {
   exam_mode: string;
   exam_format: string;
   subjects_json: string;
-  submission_device: string;
+  photo_data_url: string;
   created_at: string;
 }
 
@@ -147,7 +181,7 @@ function validateRegistrationBody(body: unknown): {
   const applyingClass = str('applyingClass');
   const examMode = str('examMode');
   const examFormat = str('examFormat');
-  const submissionDevice = str('submissionDevice');
+  const photoDataUrl = typeof record.photoDataUrl === 'string' ? record.photoDataUrl.trim() : '';
 
   if (!PATTERNS.docId.test(docId)) return { ok: false, error: 'Invalid registration identifier.' };
   if (!PATTERNS.referenceId.test(referenceId)) return { ok: false, error: 'Invalid reference ID.' };
@@ -182,8 +216,15 @@ function validateRegistrationBody(body: unknown): {
   if (examFormat !== 'MCQ') {
     return { ok: false, error: 'Exam format must be MCQ.' };
   }
-  if (!SUBMISSION_DEVICE_SET.has(submissionDevice)) {
-    return { ok: false, error: 'Submission device must be Mobile or Computer.' };
+
+  if (!photoDataUrl) {
+    return { ok: false, error: 'Please upload a passport-size student photograph.' };
+  }
+  if (
+    photoDataUrl.length > MAX_PHOTO_DATA_URL_LENGTH ||
+    !PATTERNS.photoDataUrl.test(photoDataUrl)
+  ) {
+    return { ok: false, error: 'Uploaded photograph format or size is invalid.' };
   }
 
   const subjects = record.subjects;
@@ -210,7 +251,7 @@ function validateRegistrationBody(body: unknown): {
       examMode,
       examFormat,
       subjects: [...REQUIRED_SUBJECTS],
-      submissionDevice,
+      photoDataUrl,
     },
   };
 }
@@ -350,7 +391,7 @@ function requireAdminAuth(req: AuthenticatedRequest, res: Response, next: NextFu
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '32kb' }));
+  app.use(express.json({ limit: '256kb' }));
 
   // Public student registration intake
   app.post('/api/registrations', (req: Request, res: Response) => {
@@ -379,8 +420,9 @@ async function startServer() {
           exam_format,
           subjects_json,
           submission_device,
+          photo_data_url,
           created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
 
       insertStmt.run(
@@ -396,7 +438,8 @@ async function startServer() {
         data.examMode,
         data.examFormat,
         JSON.stringify(data.subjects),
-        data.submissionDevice,
+        'Direct',
+        data.photoDataUrl,
         createdAt,
       );
 
@@ -425,7 +468,7 @@ async function startServer() {
     res.json({ configured: false, source: 'none' });
   });
 
-  // One-time atomic first-run admin setup (locked once env secret or first setup exists)
+  // One-time atomic first-run admin setup
   app.post('/api/admin/setup', (req: Request, res: Response) => {
     if (hasEnvAdminConfig() || getStoredAdminCredential()) {
       res.status(403).json({ error: 'Admin credentials are already configured.' });
@@ -464,7 +507,7 @@ async function startServer() {
     }
   });
 
-  // Admin login (verifies env secrets first, otherwise stored scrypt hash)
+  // Admin login
   app.post('/api/admin/login', (req: Request, res: Response) => {
     const clientKey = getClientKey(req);
     if (isRateLimited(clientKey)) {
@@ -513,7 +556,7 @@ async function startServer() {
     res.json({ token, loginId, expiresAt });
   });
 
-  // Admin logout (revokes current Bearer token in memory)
+  // Admin logout
   app.post('/api/admin/logout', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
     if (req.adminUser?.jti) {
       revokedTokenIds.add(req.adminUser.jti);
@@ -523,7 +566,6 @@ async function startServer() {
 
   // Protected admin registrations list with safe parameterized filtering
   app.get('/api/admin/registrations', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
-    const deviceParam = typeof req.query.device === 'string' ? req.query.device : 'All';
     const modeParam = typeof req.query.mode === 'string' ? req.query.mode : 'All';
     const searchParam =
       typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 80) : '';
@@ -531,10 +573,6 @@ async function startServer() {
     const conditions: string[] = [];
     const params: string[] = [];
 
-    if (deviceParam === 'Mobile' || deviceParam === 'Computer') {
-      conditions.push('submission_device = ?');
-      params.push(deviceParam);
-    }
     if (modeParam === 'Online' || modeParam === 'Offline') {
       conditions.push('exam_mode = ?');
       params.push(modeParam);
@@ -552,7 +590,7 @@ async function startServer() {
       SELECT
         id, doc_id, reference_id, student_name, parent_name, email, phone,
         current_school, current_class, applying_class, exam_mode, exam_format,
-        subjects_json, submission_device, created_at
+        subjects_json, photo_data_url, created_at
       FROM registrations
       ${whereClause}
       ORDER BY id DESC
@@ -561,14 +599,11 @@ async function startServer() {
 
     const rows = db.prepare(querySql).all(...params) as unknown as RegistrationRow[];
 
-    // Aggregate counts across all registrations
     const totalsRow = db
       .prepare(
         `
         SELECT
           COUNT(*) AS total,
-          SUM(CASE WHEN submission_device = 'Computer' THEN 1 ELSE 0 END) AS computerCount,
-          SUM(CASE WHEN submission_device = 'Mobile' THEN 1 ELSE 0 END) AS mobileCount,
           SUM(CASE WHEN exam_mode = 'Offline' THEN 1 ELSE 0 END) AS offlineCount,
           SUM(CASE WHEN exam_mode = 'Online' THEN 1 ELSE 0 END) AS onlineCount
         FROM registrations
@@ -576,8 +611,6 @@ async function startServer() {
       )
       .get() as {
       total: number;
-      computerCount: number | null;
-      mobileCount: number | null;
       offlineCount: number | null;
       onlineCount: number | null;
     };
@@ -595,15 +628,13 @@ async function startServer() {
       examMode: row.exam_mode,
       examFormat: row.exam_format,
       subjects: JSON.parse(row.subjects_json) as string[],
-      submissionDevice: row.submission_device,
+      photoDataUrl: row.photo_data_url || '',
       createdAt: row.created_at,
     }));
 
     res.json({
       stats: {
         total: totalsRow.total || 0,
-        computerCount: totalsRow.computerCount || 0,
-        mobileCount: totalsRow.mobileCount || 0,
         offlineCount: totalsRow.offlineCount || 0,
         onlineCount: totalsRow.onlineCount || 0,
       },
@@ -611,7 +642,6 @@ async function startServer() {
     });
   });
 
-  // Frontend serving: Vite middleware in development, built dist/ in production
   if (!IS_PRODUCTION) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({

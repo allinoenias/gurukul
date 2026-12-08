@@ -1,33 +1,32 @@
-import { FormEvent, useRef, useState } from 'react';
+import { ChangeEvent, FormEvent, useRef, useState } from 'react';
 import {
   AlertCircle,
   Building2,
   Check,
   Globe,
   Loader2,
-  Monitor,
-  Smartphone,
+  Trash2,
+  Upload,
+  UserRound,
 } from 'lucide-react';
+import { processPassportPhoto } from '../lib/photo';
 import { submitGestRegistration } from '../lib/registrations';
 import {
   APPLYING_CLASS,
-  buildWhatsAppUrl,
-  createInitialFormValues,
   CURRENT_CLASS_OPTIONS,
   CurrentClassOption,
   EXAM_FORMAT,
   ExamModeOption,
   GEST_SUBJECTS,
+  INITIAL_FORM_VALUES,
   normalizePhoneDigits,
   RegistrationErrors,
   RegistrationField,
   RegistrationFormValues,
   SavedRegistration,
-  SubmissionDeviceOption,
   VALIDATION_CONSTRAINTS,
   validateField,
   validateForm,
-  WHATSAPP_NUMBER_DISPLAY,
 } from '../lib/validation';
 
 interface RegistrationFormProps {
@@ -35,13 +34,15 @@ interface RegistrationFormProps {
 }
 
 export function RegistrationForm({ onSuccess }: RegistrationFormProps) {
-  const [values, setValues] = useState<RegistrationFormValues>(() => createInitialFormValues());
+  const [values, setValues] = useState<RegistrationFormValues>(INITIAL_FORM_VALUES);
   const [errors, setErrors] = useState<RegistrationErrors>({});
   const [touched, setTouched] = useState<Partial<Record<RegistrationField, boolean>>>({});
+  const [photoProcessing, setPhotoProcessing] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const formRef = useRef<HTMLFormElement>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
 
   const handleFieldChange = (field: RegistrationField, nextValue: string) => {
     const formattedValue = field === 'phone' ? normalizePhoneDigits(nextValue) : nextValue;
@@ -67,11 +68,40 @@ export function RegistrationForm({ onSuccess }: RegistrationFormProps) {
     setSubmitError(null);
   };
 
-  const handleDeviceSelect = (device: SubmissionDeviceOption) => {
-    setValues((prev) => ({ ...prev, submissionDevice: device }));
-    setTouched((prev) => ({ ...prev, submissionDevice: true }));
-    setErrors((prev) => ({ ...prev, submissionDevice: undefined }));
+  const handlePhotoChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    setPhotoProcessing(true);
     setSubmitError(null);
+    try {
+      const compressedDataUrl = await processPassportPhoto(file);
+      setValues((prev) => ({ ...prev, photoDataUrl: compressedDataUrl }));
+      setTouched((prev) => ({ ...prev, photoDataUrl: true }));
+      setErrors((prev) => ({ ...prev, photoDataUrl: undefined }));
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Unable to process the selected photograph.';
+      setTouched((prev) => ({ ...prev, photoDataUrl: true }));
+      setErrors((prev) => ({ ...prev, photoDataUrl: msg }));
+    } finally {
+      setPhotoProcessing(false);
+      if (photoInputRef.current) {
+        photoInputRef.current.value = '';
+      }
+    }
+  };
+
+  const handleRemovePhoto = () => {
+    setValues((prev) => ({ ...prev, photoDataUrl: '' }));
+    setTouched((prev) => ({ ...prev, photoDataUrl: true }));
+    setErrors((prev) => ({
+      ...prev,
+      photoDataUrl: 'Please upload a passport-size photograph of the student.',
+    }));
+    if (photoInputRef.current) {
+      photoInputRef.current.value = '';
+    }
   };
 
   const focusFirstError = (validationErrors: RegistrationErrors) => {
@@ -80,12 +110,19 @@ export function RegistrationForm({ onSuccess }: RegistrationFormProps) {
       'parentName',
       'email',
       'phone',
+      'photoDataUrl',
       'currentSchool',
       'currentClass',
       'examMode',
     ];
     const firstKey = fieldOrder.find((key) => Boolean(validationErrors[key]));
     if (!firstKey || !formRef.current) return;
+
+    if (firstKey === 'photoDataUrl') {
+      const uploadTrigger = formRef.current.querySelector<HTMLElement>('#studentPhotoTrigger');
+      uploadTrigger?.focus();
+      return;
+    }
 
     const target = formRef.current.querySelector<HTMLElement>(`[name="${firstKey}"]`);
     target?.focus();
@@ -97,11 +134,11 @@ export function RegistrationForm({ onSuccess }: RegistrationFormProps) {
 
     const validationErrors = validateForm(values);
     setTouched({
-      submissionDevice: true,
       studentName: true,
       parentName: true,
       email: true,
       phone: true,
+      photoDataUrl: true,
       currentSchool: true,
       currentClass: true,
       examMode: true,
@@ -116,27 +153,22 @@ export function RegistrationForm({ onSuccess }: RegistrationFormProps) {
     setIsSubmitting(true);
     try {
       const savedRecord = await submitGestRegistration(values);
-
-      if (savedRecord.submissionDevice === 'Mobile') {
-        const whatsappLink = document.createElement('a');
-        whatsappLink.href = buildWhatsAppUrl(savedRecord);
-        whatsappLink.target = '_blank';
-        whatsappLink.rel = 'noopener noreferrer';
-        document.body.appendChild(whatsappLink);
-        whatsappLink.click();
-        document.body.removeChild(whatsappLink);
-      }
-
       onSuccess(savedRecord);
     } catch (err) {
       const rawMessage = err instanceof Error ? err.message : '';
       if (rawMessage.includes('Quota exceeded')) {
         setSubmitError(
-          'The registration database has temporarily reached its daily capacity. Please try again later or contact the school admissions desk directly.',
+          'The registration database has temporarily reached its daily capacity. Please try again later.',
         );
+      } else if (rawMessage.startsWith('{') && rawMessage.includes('"operationType"')) {
+        setSubmitError(
+          'Your registration could not be verified by the database rules. Please double-check all fields and try again.',
+        );
+      } else if (rawMessage) {
+        setSubmitError(rawMessage);
       } else {
         setSubmitError(
-          'We could not save your registration right now. Please check your internet connection and verify all fields before trying again.',
+          'We could not save your registration right now. Please refresh the page and try again.',
         );
       }
     } finally {
@@ -165,88 +197,6 @@ export function RegistrationForm({ onSuccess }: RegistrationFormProps) {
       )}
 
       <form ref={formRef} onSubmit={handleSubmit} noValidate className="space-y-7">
-        {/* Device Selection: Mobile (WhatsApp) vs Computer (Direct Admin Panel) */}
-        <fieldset className="space-y-3">
-          <legend className="text-sm font-medium text-[#1C2430]">
-            Are you registering from a Mobile phone or a Computer?
-          </legend>
-          <div
-            role="radiogroup"
-            aria-label="Registration device"
-            className="grid grid-cols-2 gap-3"
-          >
-            <button
-              type="button"
-              role="radio"
-              aria-checked={values.submissionDevice === 'Mobile'}
-              onClick={() => handleDeviceSelect('Mobile')}
-              className={`flex items-center justify-between gap-2 px-4 py-3 rounded-lg border text-left transition-all cursor-pointer ${
-                values.submissionDevice === 'Mobile'
-                  ? 'border-[#B5892E] bg-[#FDFBF6] ring-1 ring-[#B5892E]'
-                  : 'border-[#D5CFC2] bg-white hover:border-[#102340]/45'
-              }`}
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <Smartphone
-                  className={`w-4 h-4 shrink-0 ${
-                    values.submissionDevice === 'Mobile' ? 'text-[#936D20]' : 'text-[#525E70]'
-                  }`}
-                  aria-hidden="true"
-                />
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold text-[#102340] truncate">Mobile</div>
-                  <div className="text-[11px] text-[#525E70] truncate">Submits via WhatsApp</div>
-                </div>
-              </div>
-              <span
-                aria-hidden="true"
-                className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
-                  values.submissionDevice === 'Mobile'
-                    ? 'bg-[#102340] border-[#102340] text-white'
-                    : 'border-[#C5BEB0] bg-white'
-                }`}
-              >
-                {values.submissionDevice === 'Mobile' && <Check className="w-2.5 h-2.5" />}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              role="radio"
-              aria-checked={values.submissionDevice === 'Computer'}
-              onClick={() => handleDeviceSelect('Computer')}
-              className={`flex items-center justify-between gap-2 px-4 py-3 rounded-lg border text-left transition-all cursor-pointer ${
-                values.submissionDevice === 'Computer'
-                  ? 'border-[#B5892E] bg-[#FDFBF6] ring-1 ring-[#B5892E]'
-                  : 'border-[#D5CFC2] bg-white hover:border-[#102340]/45'
-              }`}
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <Monitor
-                  className={`w-4 h-4 shrink-0 ${
-                    values.submissionDevice === 'Computer' ? 'text-[#936D20]' : 'text-[#525E70]'
-                  }`}
-                  aria-hidden="true"
-                />
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold text-[#102340] truncate">Computer</div>
-                  <div className="text-[11px] text-[#525E70] truncate">Direct to school portal</div>
-                </div>
-              </div>
-              <span
-                aria-hidden="true"
-                className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
-                  values.submissionDevice === 'Computer'
-                    ? 'bg-[#102340] border-[#102340] text-white'
-                    : 'border-[#C5BEB0] bg-white'
-                }`}
-              >
-                {values.submissionDevice === 'Computer' && <Check className="w-2.5 h-2.5" />}
-              </span>
-            </button>
-          </div>
-        </fieldset>
-
         {/* Section 01: Student Personal Details */}
         <fieldset className="space-y-5">
           <legend className="w-full pb-2 border-b border-[#EFECE4] flex items-baseline gap-2.5">
@@ -349,7 +299,7 @@ export function RegistrationForm({ onSuccess }: RegistrationFormProps) {
 
             <div>
               <label htmlFor="phone" className="block text-sm font-medium text-[#1C2430]">
-                Mobile / WhatsApp Number <span className="text-red-700" aria-hidden="true">*</span>
+                Mobile Number <span className="text-red-700" aria-hidden="true">*</span>
               </label>
               <div className="mt-1.5 flex rounded-lg">
                 <span
@@ -382,6 +332,87 @@ export function RegistrationForm({ onSuccess }: RegistrationFormProps) {
                 </p>
               )}
             </div>
+          </div>
+
+          {/* Student Passport Photograph Upload */}
+          <div>
+            <span className="block text-sm font-medium text-[#1C2430]">
+              Student Photograph <span className="text-red-700" aria-hidden="true">*</span>
+            </span>
+            <div
+              className={`mt-1.5 p-4 rounded-lg border flex flex-col sm:flex-row sm:items-center gap-4 bg-[#FAF8F4] ${
+                errors.photoDataUrl ? 'border-red-600' : 'border-[#D5CFC2]'
+              }`}
+            >
+              <div className="w-20 h-24 rounded border border-[#C5BEB0] bg-white overflow-hidden flex items-center justify-center shrink-0">
+                {values.photoDataUrl ? (
+                  <img
+                    src={values.photoDataUrl}
+                    alt="Uploaded student passport preview"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <UserRound className="w-8 h-8 text-[#9AA3B0]" aria-hidden="true" />
+                )}
+              </div>
+
+              <div className="flex-1 min-w-0">
+                <p className="text-xs sm:text-sm text-[#1C2430] font-medium">
+                  Upload a recent passport-size photo for your Admit Card
+                </p>
+                <p className="mt-0.5 text-xs text-[#525E70]">
+                  JPG, PNG, or WebP (max 5 MB). Automatically cropped to passport size.
+                </p>
+
+                <input
+                  ref={photoInputRef}
+                  id="studentPhoto"
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={handlePhotoChange}
+                  className="sr-only"
+                />
+
+                <div className="mt-3 flex flex-wrap items-center gap-2.5">
+                  <button
+                    id="studentPhotoTrigger"
+                    type="button"
+                    disabled={photoProcessing}
+                    onClick={() => photoInputRef.current?.click()}
+                    className="inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-medium text-[#102340] bg-white border border-[#C5BEB0] rounded-lg hover:bg-[#F3EFE6] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B5892E]"
+                  >
+                    {photoProcessing ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                        <span>Processing…</span>
+                      </>
+                    ) : (
+                      <>
+                        <Upload className="w-4 h-4" aria-hidden="true" />
+                        <span>{values.photoDataUrl ? 'Change Photo' : 'Upload Photo'}</span>
+                      </>
+                    )}
+                  </button>
+
+                  {values.photoDataUrl && (
+                    <button
+                      type="button"
+                      onClick={handleRemovePhoto}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Remove</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+            {errors.photoDataUrl && (
+              <p className="mt-1.5 flex items-start gap-1.5 text-xs text-red-700">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{errors.photoDataUrl}</span>
+              </p>
+            )}
           </div>
         </fieldset>
 
@@ -564,7 +595,7 @@ export function RegistrationForm({ onSuccess }: RegistrationFormProps) {
                 </span>
               </div>
               <p className="mt-2.5 text-xs text-[#525E70] leading-relaxed">
-                Remote MCQ test from home via secure link sent to your WhatsApp &amp; email.
+                Remote MCQ test from home via link sent to your email &amp; phone.
               </p>
             </label>
           </div>
@@ -585,10 +616,10 @@ export function RegistrationForm({ onSuccess }: RegistrationFormProps) {
         </fieldset>
 
         {/* Submit Action */}
-        <div className="pt-4 border-t border-[#E2DDD2] space-y-3">
+        <div className="pt-4 border-t border-[#E2DDD2] space-y-2.5">
           <button
             type="submit"
-            disabled={isSubmitting}
+            disabled={isSubmitting || photoProcessing}
             className="w-full inline-flex items-center justify-center gap-2.5 px-6 py-3.5 text-sm sm:text-[15px] font-semibold text-white bg-[#102340] rounded-lg hover:bg-[#19345E] disabled:opacity-65 disabled:cursor-not-allowed transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#B5892E]"
           >
             {isSubmitting ? (
@@ -600,20 +631,9 @@ export function RegistrationForm({ onSuccess }: RegistrationFormProps) {
               <span>Submit</span>
             )}
           </button>
-
-          {values.submissionDevice === 'Mobile' ? (
-            <p className="text-xs text-[#525E70] text-center">
-              Submitting saves your entry and opens WhatsApp to{' '}
-              <span className="font-mono text-[#102340] tabular-nums-strict">
-                {WHATSAPP_NUMBER_DISPLAY}
-              </span>
-              .
-            </p>
-          ) : (
-            <p className="text-xs text-[#525E70] text-center">
-              Submitting sends your registration directly to the Gurukul Senior Secondary School admin portal—no WhatsApp required.
-            </p>
-          )}
+          <p className="text-xs text-[#525E70] text-center">
+            Your Admit Card will be generated immediately after submitting.
+          </p>
         </div>
       </form>
     </div>

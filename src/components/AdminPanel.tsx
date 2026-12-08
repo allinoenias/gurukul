@@ -5,13 +5,24 @@ import {
   Download,
   Eye,
   EyeOff,
+  FileDown,
   Loader2,
   Lock,
   LogOut,
   RefreshCw,
   Search,
+  UserRound,
 } from 'lucide-react';
-import { EXAM_FULL_NAME, EXAM_SHORT_NAME, SCHOOL_NAME } from '../lib/validation';
+import { downloadAdmitCardPdf } from '../lib/admitCardPdf';
+import {
+  APPLYING_CLASS,
+  CurrentClassOption,
+  EXAM_FORMAT,
+  EXAM_FULL_NAME,
+  EXAM_SHORT_NAME,
+  ExamModeOption,
+  SCHOOL_NAME,
+} from '../lib/validation';
 
 interface AdminRegistrationItem {
   docId: string;
@@ -26,14 +37,12 @@ interface AdminRegistrationItem {
   examMode: string;
   examFormat: string;
   subjects: string[];
-  submissionDevice: string;
+  photoDataUrl: string;
   createdAt: string;
 }
 
 interface AdminStats {
   total: number;
-  computerCount: number;
-  mobileCount: number;
   offlineCount: number;
   onlineCount: number;
 }
@@ -68,14 +77,11 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
   const [registrations, setRegistrations] = useState<AdminRegistrationItem[]>([]);
   const [stats, setStats] = useState<AdminStats>({
     total: 0,
-    computerCount: 0,
-    mobileCount: 0,
     offlineCount: 0,
     onlineCount: 0,
   });
   const [listLoading, setListLoading] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
-  const [deviceFilter, setDeviceFilter] = useState<'All' | 'Computer' | 'Mobile'>('All');
   const [modeFilter, setModeFilter] = useState<'All' | 'Offline' | 'Online'>('All');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -109,7 +115,6 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
       setListError(null);
       try {
         const params = new URLSearchParams();
-        if (deviceFilter !== 'All') params.set('device', deviceFilter);
         if (modeFilter !== 'All') params.set('mode', modeFilter);
         if (searchQuery.trim()) params.set('search', searchQuery.trim());
 
@@ -140,7 +145,7 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
         setListLoading(false);
       }
     },
-    [deviceFilter, modeFilter, searchQuery],
+    [modeFilter, searchQuery],
   );
 
   useEffect(() => {
@@ -260,7 +265,6 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
       'Applying Class',
       'Exam Mode',
       'Exam Format',
-      'Submitted Via',
       'Submitted At',
     ];
 
@@ -275,7 +279,6 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
       item.applyingClass,
       item.examMode,
       item.examFormat,
-      item.submissionDevice,
       new Date(item.createdAt).toLocaleString('en-IN'),
     ]);
 
@@ -292,6 +295,28 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadRowAdmitCard = (item: AdminRegistrationItem) => {
+    downloadAdmitCardPdf({
+      docId: item.docId,
+      referenceId: item.referenceId,
+      studentName: item.studentName,
+      parentName: item.parentName,
+      email: item.email,
+      phone: item.phone,
+      currentSchool: item.currentSchool,
+      currentClass: item.currentClass as CurrentClassOption,
+      applyingClass: APPLYING_CLASS,
+      examMode: item.examMode as ExamModeOption,
+      examFormat: EXAM_FORMAT,
+      subjects: item.subjects,
+      photoDataUrl: item.photoDataUrl,
+      submittedAtDisplay: new Intl.DateTimeFormat('en-IN', {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      }).format(new Date(item.createdAt)),
+    });
   };
 
   // Unauthenticated view: First-run Setup or Login Card
@@ -479,7 +504,7 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
       </div>
 
       {/* Summary KPI Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#E2DDD2] border-b border-[#E2DDD2] bg-[#FAF8F4]">
+      <div className="grid grid-cols-3 divide-x divide-[#E2DDD2] border-b border-[#E2DDD2] bg-[#FAF8F4]">
         <div className="px-6 py-4">
           <p className="text-xs text-[#525E70]">Total Registrations</p>
           <p className="mt-1 font-mono text-2xl font-semibold text-[#102340] tabular-nums-strict">
@@ -487,29 +512,23 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
           </p>
         </div>
         <div className="px-6 py-4">
-          <p className="text-xs text-[#525E70]">Computer Submissions</p>
+          <p className="text-xs text-[#525E70]">Offline Mode</p>
           <p className="mt-1 font-mono text-2xl font-semibold text-[#102340] tabular-nums-strict">
-            {stats.computerCount}
+            {stats.offlineCount}
           </p>
         </div>
         <div className="px-6 py-4">
-          <p className="text-xs text-[#525E70]">Mobile (WhatsApp)</p>
+          <p className="text-xs text-[#525E70]">Online Mode</p>
           <p className="mt-1 font-mono text-2xl font-semibold text-[#102340] tabular-nums-strict">
-            {stats.mobileCount}
-          </p>
-        </div>
-        <div className="px-6 py-4">
-          <p className="text-xs text-[#525E70]">Offline / Online</p>
-          <p className="mt-1 font-mono text-2xl font-semibold text-[#102340] tabular-nums-strict">
-            {stats.offlineCount} / {stats.onlineCount}
+            {stats.onlineCount}
           </p>
         </div>
       </div>
 
       {/* Filters & Actions Toolbar */}
-      <div className="px-6 py-4 border-b border-[#E2DDD2] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="px-6 py-4 border-b border-[#E2DDD2] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="relative flex-1 min-w-[220px] sm:w-64">
+          <div className="relative flex-1 min-w-[220px] sm:w-72">
             <Search
               className="w-4 h-4 text-[#6B7686] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
               aria-hidden="true"
@@ -521,24 +540,6 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
               placeholder="Search name, ref ID, school, phone…"
               className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-[#D5CFC2] bg-white text-[#1C2430] placeholder:text-[#8A94A3] focus:outline-none focus:border-[#102340] focus:ring-2 focus:ring-[#B5892E]/25"
             />
-          </div>
-
-          {/* Device Segmented Filter */}
-          <div className="inline-flex items-center p-1 rounded-lg bg-[#F3EFE6] border border-[#E2DDD2]">
-            {(['All', 'Computer', 'Mobile'] as const).map((option) => (
-              <button
-                key={option}
-                type="button"
-                onClick={() => setDeviceFilter(option)}
-                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                  deviceFilter === option
-                    ? 'bg-white text-[#102340] shadow-xs'
-                    : 'text-[#525E70] hover:text-[#102340]'
-                }`}
-              >
-                {option}
-              </button>
-            ))}
           </div>
 
           {/* Exam Mode Segmented Filter */}
@@ -605,7 +606,7 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
               No registrations found
             </p>
             <p className="mt-1.5 text-sm text-[#525E70]">
-              Student submissions from Computer and Mobile forms will appear here automatically.
+              Submitted GEST Class IX student registrations will appear here automatically.
             </p>
           </div>
         ) : (
@@ -618,8 +619,8 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
                   <th className="py-3 px-4 whitespace-nowrap">Contact</th>
                   <th className="py-3 px-4 whitespace-nowrap">Current School &amp; Class</th>
                   <th className="py-3 px-4 whitespace-nowrap">Exam Mode</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Device</th>
-                  <th className="py-3 pl-4 whitespace-nowrap">Submitted</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Submitted</th>
+                  <th className="py-3 pl-4 whitespace-nowrap text-right">Admit Card</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFECE4]">
@@ -629,8 +630,25 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
                       {item.referenceId}
                     </td>
                     <td className="py-3.5 px-4">
-                      <div className="font-medium text-[#102340]">{item.studentName}</div>
-                      <div className="text-xs text-[#525E70] mt-0.5">Parent: {item.parentName}</div>
+                      <div className="flex items-start gap-3">
+                        <div className="w-9 h-11 rounded border border-[#D5CFC2] bg-[#F8F6F1] overflow-hidden flex items-center justify-center shrink-0">
+                          {item.photoDataUrl ? (
+                            <img
+                              src={item.photoDataUrl}
+                              alt={item.studentName}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <UserRound className="w-4 h-4 text-[#9AA3B0]" aria-hidden="true" />
+                          )}
+                        </div>
+                        <div>
+                          <div className="font-medium text-[#102340]">{item.studentName}</div>
+                          <div className="text-xs text-[#525E70] mt-0.5">
+                            Parent: {item.parentName}
+                          </div>
+                        </div>
+                      </div>
                     </td>
                     <td className="py-3.5 px-4">
                       <div className="font-mono text-xs text-[#102340] whitespace-nowrap tabular-nums-strict">
@@ -648,14 +666,21 @@ export function AdminPanel({ onBack }: AdminPanelProps) {
                       <span className="font-medium text-[#936D20]">{item.examMode}</span>
                       <div className="text-xs text-[#525E70]">{item.examFormat}</div>
                     </td>
-                    <td className="py-3.5 px-4 whitespace-nowrap text-xs font-medium text-[#102340]">
-                      {item.submissionDevice}
-                    </td>
-                    <td className="py-3.5 pl-4 whitespace-nowrap font-mono text-xs text-[#525E70] tabular-nums-strict">
+                    <td className="py-3.5 px-4 whitespace-nowrap font-mono text-xs text-[#525E70] tabular-nums-strict">
                       {new Intl.DateTimeFormat('en-IN', {
                         dateStyle: 'medium',
                         timeStyle: 'short',
                       }).format(new Date(item.createdAt))}
+                    </td>
+                    <td className="py-3.5 pl-4 whitespace-nowrap text-right">
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadRowAdmitCard(item)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#102340] bg-[#F8F6F1] border border-[#D5CFC2] rounded-md hover:bg-[#EFECE4] transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>PDF</span>
+                      </button>
                     </td>
                   </tr>
                 ))}

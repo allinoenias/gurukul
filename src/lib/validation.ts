@@ -1,5 +1,5 @@
 /**
- * Validation Blueprint & WhatsApp Payload Builder for GEST Class IX.
+ * Validation Blueprint for GEST Class IX.
  * All length limits, enums, and regex patterns mirror firebase-blueprint.json,
  * firestore.rules, and server.ts verbatim to guarantee end-to-end synchronicity.
  */
@@ -10,9 +10,6 @@ export const EXAM_SHORT_NAME = 'GEST';
 export const EXAM_FULL_NAME = 'Gurukul Entrance Scholarship Test';
 export const APPLYING_CLASS = 'Class IX' as const;
 export const EXAM_FORMAT = 'MCQ' as const;
-
-export const WHATSAPP_NUMBER_DISPLAY = '+91 8486820329';
-export const WHATSAPP_NUMBER_E164 = '918486820329';
 
 export const GEST_SUBJECTS = [
   'Mathematics',
@@ -31,9 +28,6 @@ export type CurrentClassOption = (typeof CURRENT_CLASS_OPTIONS)[number];
 
 export const EXAM_MODES = ['Online', 'Offline'] as const;
 export type ExamModeOption = (typeof EXAM_MODES)[number];
-
-export const SUBMISSION_DEVICES = ['Mobile', 'Computer'] as const;
-export type SubmissionDeviceOption = (typeof SUBMISSION_DEVICES)[number];
 
 // Verbatim blueprint constraints from firebase-blueprint.json
 export const VALIDATION_CONSTRAINTS = {
@@ -67,6 +61,10 @@ export const VALIDATION_CONSTRAINTS = {
     maxLength: 120,
     pattern: /^[A-Za-z0-9][A-Za-z0-9 .,'&()\-/]{1,119}$/,
   },
+  photoDataUrl: {
+    maxLength: 150_000,
+    pattern: /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/,
+  },
 } as const;
 
 export interface RegistrationFormValues {
@@ -77,7 +75,7 @@ export interface RegistrationFormValues {
   currentSchool: string;
   currentClass: CurrentClassOption | '';
   examMode: ExamModeOption | '';
-  submissionDevice: SubmissionDeviceOption;
+  photoDataUrl: string;
 }
 
 export type RegistrationField = keyof RegistrationFormValues;
@@ -95,30 +93,21 @@ export interface SavedRegistration {
   applyingClass: typeof APPLYING_CLASS;
   examMode: ExamModeOption;
   examFormat: typeof EXAM_FORMAT;
-  submissionDevice: SubmissionDeviceOption;
   subjects: readonly string[];
+  photoDataUrl: string;
   submittedAtDisplay: string;
 }
 
-export function detectDefaultDevice(): SubmissionDeviceOption {
-  if (typeof window === 'undefined') return 'Mobile';
-  const isNarrow = window.innerWidth < 768;
-  const isTouchUa = /Android|iPhone|iPad|iPod|Mobile/i.test(window.navigator.userAgent);
-  return isNarrow || isTouchUa ? 'Mobile' : 'Computer';
-}
-
-export function createInitialFormValues(): RegistrationFormValues {
-  return {
-    studentName: '',
-    parentName: '',
-    email: '',
-    phone: '',
-    currentSchool: '',
-    currentClass: '',
-    examMode: 'Offline',
-    submissionDevice: detectDefaultDevice(),
-  };
-}
+export const INITIAL_FORM_VALUES: RegistrationFormValues = {
+  studentName: '',
+  parentName: '',
+  email: '',
+  phone: '',
+  currentSchool: '',
+  currentClass: '',
+  examMode: 'Offline',
+  photoDataUrl: '',
+};
 
 function collapseSpaces(value: string): string {
   return value.trim().replace(/\s+/g, ' ');
@@ -144,7 +133,7 @@ export function sanitizeFormValues(values: RegistrationFormValues): Registration
     currentSchool: collapseSpaces(values.currentSchool).slice(0, VALIDATION_CONSTRAINTS.currentSchool.maxLength),
     currentClass: values.currentClass,
     examMode: values.examMode,
-    submissionDevice: values.submissionDevice,
+    photoDataUrl: values.photoDataUrl.trim(),
   };
 }
 
@@ -194,7 +183,7 @@ export function validateField(field: RegistrationField, rawValue: string): strin
 
     case 'phone': {
       const digits = normalizePhoneDigits(rawValue);
-      if (!digits) return 'Please enter a 10-digit mobile or WhatsApp number.';
+      if (!digits) return 'Please enter a 10-digit mobile number.';
       if (digits.length !== 10) {
         return 'Mobile number must be exactly 10 digits.';
       }
@@ -235,9 +224,13 @@ export function validateField(field: RegistrationField, rawValue: string): strin
       return undefined;
     }
 
-    case 'submissionDevice': {
-      if (!SUBMISSION_DEVICES.includes(rawValue as SubmissionDeviceOption)) {
-        return 'Please choose Mobile or Computer.';
+    case 'photoDataUrl': {
+      if (!rawValue) return 'Please upload a passport-size photograph of the student.';
+      if (
+        rawValue.length > VALIDATION_CONSTRAINTS.photoDataUrl.maxLength ||
+        !VALIDATION_CONSTRAINTS.photoDataUrl.pattern.test(rawValue)
+      ) {
+        return 'Please upload a valid JPG, PNG, or WebP photograph.';
       }
       return undefined;
     }
@@ -247,11 +240,11 @@ export function validateField(field: RegistrationField, rawValue: string): strin
 export function validateForm(values: RegistrationFormValues): RegistrationErrors {
   const errors: RegistrationErrors = {};
   const fields: RegistrationField[] = [
-    'submissionDevice',
     'studentName',
     'parentName',
     'email',
     'phone',
+    'photoDataUrl',
     'currentSchool',
     'currentClass',
     'examMode',
@@ -286,36 +279,4 @@ export function generateRegistrationIdentifiers(): { docId: string; referenceId:
   const referenceId = `GEST-2026-${code}`;
   const docId = `gest_2026_${code.toLowerCase()}_${Date.now().toString(36)}`;
   return { docId, referenceId };
-}
-
-export function formatWhatsAppMessage(record: SavedRegistration): string {
-  const lines = [
-    `*GEST 2026 — Student Registration*`,
-    `${SCHOOL_NAME}`,
-    ``,
-    `*Reference ID:* ${record.referenceId}`,
-    `*Examination:* ${EXAM_FULL_NAME} (${EXAM_SHORT_NAME})`,
-    `*Applying For:* ${record.applyingClass}`,
-    `*Exam Mode:* ${record.examMode} (${record.examFormat} Type)`,
-    `*Subjects:* ${record.subjects.join(', ')}`,
-    ``,
-    `*Student Personal Details*`,
-    `• Student Name: ${record.studentName}`,
-    `• Parent / Guardian: ${record.parentName}`,
-    `• Mobile / WhatsApp: +91 ${record.phone}`,
-    `• Email Address: ${record.email}`,
-    ``,
-    `*Academic Details*`,
-    `• Current School: ${record.currentSchool}`,
-    `• Current Class: ${record.currentClass}`,
-    ``,
-    `Submitted on ${record.submittedAtDisplay}`,
-  ];
-
-  return lines.join('\n');
-}
-
-export function buildWhatsAppUrl(record: SavedRegistration): string {
-  const text = encodeURIComponent(formatWhatsAppMessage(record));
-  return `https://wa.me/${WHATSAPP_NUMBER_E164}?text=${text}`;
 }

@@ -11,7 +11,6 @@ import {
   GEST_SUBJECTS,
   SavedRegistration,
   SCHOOL_NAME,
-  WHATSAPP_NUMBER_DISPLAY,
 } from './lib/validation';
 
 export default function App() {
@@ -40,14 +39,14 @@ export default function App() {
 
   return (
     <ErrorBoundary>
-      <div className="min-h-screen bg-[#F8F6F1] text-[#1C2430] py-6 px-4 sm:py-10 sm:px-6 flex flex-col items-center justify-center">
+      <div className="min-h-screen bg-[#F8F6F1] text-[#1C2430] py-6 px-4 sm:py-10 sm:px-6 flex flex-col items-center justify-center print:bg-white print:p-0 print:block">
         {view === 'admin' ? (
           <AdminPanel onBack={handleBackToForm} />
         ) : (
           <>
-            <main className="w-full max-w-2xl bg-white border border-[#E2DDD2] rounded-xl overflow-hidden shadow-[0_1px_3px_rgba(16,35,64,0.06)]">
+            <main className="w-full max-w-2xl bg-white border border-[#E2DDD2] rounded-xl overflow-hidden shadow-[0_1px_3px_rgba(16,35,64,0.06)] print:max-w-none print:border-0 print:shadow-none print:rounded-none">
               {/* Official Form Masthead Strip */}
-              <div className="bg-[#102340] px-6 py-6 sm:px-8 sm:py-7 border-b-[3px] border-[#B5892E]">
+              <div className="print-hidden bg-[#102340] px-6 py-6 sm:px-8 sm:py-7 border-b-[3px] border-[#B5892E]">
                 <p className="text-xs font-medium tracking-[0.14em] text-[#E5C985]">
                   {SCHOOL_NAME}
                 </p>
@@ -63,7 +62,7 @@ export default function App() {
               </div>
 
               {/* Form or Confirmation Body */}
-              <div className="p-6 sm:p-8">
+              <div className="p-6 sm:p-8 print:p-0">
                 {savedRegistration ? (
                   <ConfirmationSlip
                     record={savedRegistration}
@@ -75,15 +74,8 @@ export default function App() {
               </div>
             </main>
 
-            <p className="mt-5 text-xs text-[#6B7686] text-center flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
+            <p className="print-hidden mt-5 text-xs text-[#6B7686] text-center flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
               <span>{SCHOOL_NAME}</span>
-              <span aria-hidden="true">·</span>
-              <span>
-                WhatsApp:{' '}
-                <span className="font-mono text-[#102340] tabular-nums-strict">
-                  {WHATSAPP_NUMBER_DISPLAY}
-                </span>
-              </span>
               <span aria-hidden="true">·</span>
               <button
                 type="button"
